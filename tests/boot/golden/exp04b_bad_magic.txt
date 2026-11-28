@@ -1,0 +1,14 @@
+MyOS v0.1
+Boot drv: 0x80
+.Stage2 OK
+Stage 2 (16-bit)
+Boot drv: 0x80
+E820 ok
+A20 on
+Kernel loaded
+Entering protected mode
+Protected mode OK
+CR0=0x00000011
+CS=0x0008
+Jumping to kernel
+BM

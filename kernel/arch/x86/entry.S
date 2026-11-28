@@ -67,10 +67,14 @@ bad_boot_magic:
     movw $0x4F42, VGA_TEXT_ADDR
     movw $0x4F4D, VGA_TEXT_ADDR + 2
 
-    /* COM1: wait for THRE (bounded) and send 'B', then 'M' */
+    /* COM1: wait for THRE (bounded) and send "BM\r\n" */
     movb $'B', %al
     call early_com1_putc
     movb $'M', %al
+    call early_com1_putc
+    movb $'\r', %al
+    call early_com1_putc
+    movb $'\n', %al
     call early_com1_putc
 
 #ifdef TEST_BUILD
