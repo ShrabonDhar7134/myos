@@ -65,3 +65,21 @@
 
 /* Stack */
 #define STACK_TOP 0x7C00
+#define PM_STACK_TOP 0x90000
+
+/* Protected mode & GDT selectors */
+#define KERNEL_CS 0x08
+#define KERNEL_DS 0x10
+#define CR0_PE    0x00000001
+
+/* Video buffer (protected mode VGA text) */
+#define VGA_TEXT_ADDR 0xB8000
+#define VGA_ATTR_WHITE 0x0F
+
+/* A20 & KBC I/O ports */
+#define PORT_FAST_A20 0x92
+#define PORT_KBC_DATA 0x60
+#define PORT_KBC_STAT 0x64
+#define PORT_KBC_CMD  0x64
+#define KBC_TIMEOUT   65535
+#define COM1_TIMEOUT  65535

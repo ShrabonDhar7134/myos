@@ -65,17 +65,23 @@ SMOKE_FAIL_SRC := $(BOOT_DIR)/smoke_fail.S
 SMOKE_FAIL_BIN := $(BUILD_DIR)/smoke_fail.bin
 
 # ============================================================
-# Experiment 3: Bootloader
+# Bootloader Stage 1 & Stage 2
 # ============================================================
+STAGE2_SECTORS    := 16
+STAGE2_MAX_BYTES  := 8192
+
 EXP03_STAGE1_SRC  := $(BOOT_DIR)/boot.S
 EXP03_STAGE1_BIN  := $(BUILD_DIR)/boot.bin
-EXP03_STAGE2_SRC  := $(BOOT_DIR)/stage2_stub.S
-EXP03_STAGE2_BIN  := $(BUILD_DIR)/stage2.bin
+EXP03_STAGE2_STUB_SRC := $(BOOT_DIR)/stage2_stub.S
+EXP03_STAGE2_STUB_BIN := $(BUILD_DIR)/stage2_stub.bin
 
-# Production image (no TEST_BUILD)
+STAGE2_SRC        := $(BOOT_DIR)/stage2.S
+STAGE2_BIN        := $(BUILD_DIR)/stage2.bin
+
+# Production image (no TEST_BUILD, real stage1 + real stage2)
 EXP03_IMAGE       := $(BUILD_DIR)/myos.img
 
-# Test images (with TEST_BUILD for debug exit)
+# Exp03 test images (with TEST_BUILD + stage2_stub for exp03 regression tests)
 EXP03_TEST_IMAGE       := $(BUILD_DIR)/myos_test.img
 EXP03_NOSTAGE2_IMAGE   := $(BUILD_DIR)/myos_nostage2.img
 EXP03_BADMAGIC_IMAGE   := $(BUILD_DIR)/myos_badmagic.img
@@ -100,11 +106,17 @@ define BUILD_BOOT_SECTOR
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 endef
 
-# Build helper for stage 2 (linked at 0x7E00, no boot signature check)
+# Build helper for real stage 2 (linked at 0x7E00, fail if > STAGE2_MAX_BYTES, pad to STAGE2_MAX_BYTES)
 define BUILD_STAGE2
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
-	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o 2>&1 | tee -a $(BUILD_DIR)/build.log
-	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) -o $(BUILD_DIR)/$(notdir $(basename $(1))).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(1) $(BUILD_DIR)/$(notdir $(basename $(1))).o 2>&1 | tee -a $(BUILD_DIR)/build.log
+	@sz=$$(stat -c%s $(1)); \
+	if [ $$sz -gt $(STAGE2_MAX_BYTES) ]; then \
+		echo "Error: $(1) is $$sz bytes, exceeds $(STAGE2_MAX_BYTES) ($(STAGE2_SECTORS) sectors)"; \
+		exit 1; \
+	fi
+	truncate -s $(STAGE2_MAX_BYTES) $(1)
+	$(SCRIPTS_DIR)/check-boot-sector.sh $(1) stage2 $(STAGE2_MAX_BYTES)
 endef
 
 # ============================================================
@@ -140,25 +152,32 @@ $(IMAGE_FAIL): $(SMOKE_FAIL_BIN) | $(BUILD_DIR)
 $(EXP03_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(call BUILD_BOOT_SECTOR)
 
-# Build stage 2 (at 0x7E00, with STAGE2_MAGIC)
-$(EXP03_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2)
+# Build real stage 2 (at 0x7E00, 8 KiB padded, with STAGE2_MAGIC)
+$(STAGE2_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,)
 
-# Production image: stage 1 at LBA 0, stage 2 at LBA 1, padded to 1.44MB
-.PHONY: exp03-image
+# Build stage 2 stub (for exp03 regression tests)
+$(EXP03_STAGE2_STUB_BIN): $(EXP03_STAGE2_STUB_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/stage2_stub.o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $@ $(BUILD_DIR)/stage2_stub.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2_stub
+
+# Production image: stage 1 at LBA 0, real stage 2 at LBA 1..16, padded to 1.44MB
+.PHONY: exp03-image exp04-image
 exp03-image: $(EXP03_IMAGE)
+exp04-image: $(EXP03_IMAGE)
 
-$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
+$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(STAGE2_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(EXP03_STAGE1_BIN) of=$@ conv=notrunc status=none
-	dd if=$(EXP03_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # Test images (built with TEST_BUILD for debug exit)
-# Positive test: normal stage 1 + stage 2
-$(EXP03_TEST_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
+# Positive test: normal stage 1 + stage 2 stub (exp03 regression)
+$(EXP03_TEST_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_STUB_BIN) | $(BUILD_DIR)
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_STUB_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
@@ -172,10 +191,10 @@ $(EXP03_NOSTAGE2_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
 # Negative test: stage 2 with bad magic (modify magic to 0x0000)
-$(EXP03_BADMAGIC_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
+$(EXP03_BADMAGIC_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_STUB_SRC) | $(BUILD_DIR)
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_STUB_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
@@ -197,10 +216,10 @@ $(EXP03_RETRY_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_retry.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
-$(EXP03_RETRY_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_retry.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+$(EXP03_RETRY_STAGE2_BIN): $(EXP03_STAGE2_STUB_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_retry.o $(EXP03_STAGE2_STUB_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_retry.bin $(BUILD_DIR)/stage2_retry.o 2>&1 | tee -a $(BUILD_DIR)/build.log
-	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2_stub
 
 EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
 
