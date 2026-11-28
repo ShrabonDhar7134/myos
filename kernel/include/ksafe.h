@@ -98,7 +98,7 @@ static inline int kmemcpy_checked(void *dst, size_t dst_size,
         return KSAFE_ERR_RANGE;
     }
     if (n > 0U) {
-        (void)kmemcpy(dst, src, n);
+        (void)kmemcpy(dst, (struct kmem_cregion){.ptr = src, .len = n});
     }
     return KSAFE_OK;
 }

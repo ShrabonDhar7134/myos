@@ -18,15 +18,14 @@
 static struct gdt_entry s_gdt[GDT_ENTRY_COUNT];
 static struct gdt_ptr s_gdtr;
 
-void gdt_encode_entry(struct gdt_entry *out, uint32_t base, uint32_t limit,
-                      uint8_t access, uint8_t flags)
+void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc)
 {
-    out->limit_low = (uint16_t)(limit & 0xFFFFU);
-    out->base_low = (uint16_t)(base & 0xFFFFU);
-    out->base_mid = (uint8_t)((base >> 16U) & 0xFFU);
-    out->access = access;
-    out->granularity = (uint8_t)((flags & 0xF0U) | ((limit >> 16U) & 0x0FU));
-    out->base_high = (uint8_t)((base >> 24U) & 0xFFU);
+    out->limit_low = (uint16_t)(desc->limit & 0xFFFFU);
+    out->base_low = (uint16_t)(desc->base & 0xFFFFU);
+    out->base_mid = (uint8_t)((desc->base >> 16U) & 0xFFU);
+    out->access = desc->access;
+    out->granularity = (uint8_t)((desc->flags & 0xF0U) | ((desc->limit >> 16U) & 0x0FU));
+    out->base_high = (uint8_t)((desc->base >> 24U) & 0xFFU);
 }
 
 static void gdt_load_and_reload(const struct gdt_ptr *gdtr)
@@ -48,9 +47,13 @@ static void gdt_load_and_reload(const struct gdt_ptr *gdtr)
 
 void gdt_init(void)
 {
-    gdt_encode_entry(&s_gdt[0], 0U, 0U, 0U, 0U);
-    gdt_encode_entry(&s_gdt[1], 0U, GDT_FLAT_LIMIT, GDT_ACCESS_CODE, GDT_FLAGS_32_4K);
-    gdt_encode_entry(&s_gdt[2], 0U, GDT_FLAT_LIMIT, GDT_ACCESS_DATA, GDT_FLAGS_32_4K);
+    const struct gdt_desc null_desc = {0U, 0U, 0U, 0U};
+    const struct gdt_desc code_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_CODE, GDT_FLAGS_32_4K};
+    const struct gdt_desc data_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_DATA, GDT_FLAGS_32_4K};
+
+    gdt_encode_entry(&s_gdt[0], &null_desc);
+    gdt_encode_entry(&s_gdt[1], &code_desc);
+    gdt_encode_entry(&s_gdt[2], &data_desc);
 
     s_gdtr.limit = (uint16_t)(sizeof(s_gdt) - 1U);
     s_gdtr.base = (uint32_t)(uintptr_t)&s_gdt[0];

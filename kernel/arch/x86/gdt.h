@@ -27,8 +27,14 @@ struct __attribute__((packed)) gdt_ptr {
 _Static_assert(sizeof(struct gdt_entry) == 8, "gdt_entry must be 8 bytes");
 _Static_assert(sizeof(struct gdt_ptr) == 6, "gdt_ptr must be 6 bytes");
 
-void gdt_encode_entry(struct gdt_entry *out, uint32_t base, uint32_t limit,
-                      uint8_t access, uint8_t flags);
+struct gdt_desc {
+    uint32_t base;
+    uint32_t limit;
+    uint8_t  access;
+    uint8_t  flags;
+};
+
+void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc);
 void gdt_init(void);
 
 #endif /* MYOS_ARCH_X86_GDT_H */

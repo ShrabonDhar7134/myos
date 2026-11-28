@@ -26,16 +26,21 @@ static uint8_t s_vga_row = 0U;
 static uint8_t s_vga_col = 0U;
 static uint8_t s_vga_attr = (uint8_t)((VGA_COLOR_BLACK << 4U) | VGA_COLOR_LIGHT_GRAY);
 
-static uint16_t vga_cell(char c, uint8_t attr)
+struct vga_pos {
+    uint8_t row;
+    uint8_t col;
+};
+
+static uint16_t vga_make_cell(char c)
 {
-    return (uint16_t)(((uint16_t)attr << 8U) | (uint8_t)c);
+    return (uint16_t)(((uint16_t)s_vga_attr << 8U) | (uint8_t)c);
 }
 
-static void vga_write_cell(uint8_t row, uint8_t col, char c, uint8_t attr)
+static void vga_write_cell(struct vga_pos pos, char c)
 {
-    if ((row < VGA_ROWS) && (col < VGA_COLS)) {
-        const size_t idx = ((size_t)row * VGA_COLS) + (size_t)col;
-        s_vga_buf[idx] = vga_cell(c, attr);
+    if ((pos.row < VGA_ROWS) && (pos.col < VGA_COLS)) {
+        const size_t idx = ((size_t)pos.row * VGA_COLS) + (size_t)pos.col;
+        s_vga_buf[idx] = vga_make_cell(c);
     }
 }
 
@@ -58,7 +63,8 @@ static void vga_scroll(void)
         }
     }
     for (uint8_t c = 0U; c < VGA_COLS; c++) {
-        vga_write_cell((uint8_t)(VGA_ROWS - 1U), c, ' ', s_vga_attr);
+        const struct vga_pos pos = {(uint8_t)(VGA_ROWS - 1U), c};
+        vga_write_cell(pos, ' ');
     }
     s_vga_row = (uint8_t)(VGA_ROWS - 1U);
 }
@@ -72,7 +78,8 @@ void vga_clear(void)
 {
     for (uint8_t r = 0U; r < VGA_ROWS; r++) {
         for (uint8_t c = 0U; c < VGA_COLS; c++) {
-            vga_write_cell(r, c, ' ', s_vga_attr);
+            const struct vga_pos pos = {r, c};
+            vga_write_cell(pos, ' ');
         }
     }
     s_vga_row = 0U;
@@ -96,7 +103,8 @@ void vga_putc(char c)
     } else if (c == '\b') {
         if (s_vga_col > 0U) {
             s_vga_col--;
-            vga_write_cell(s_vga_row, s_vga_col, ' ', s_vga_attr);
+            const struct vga_pos pos = {s_vga_row, s_vga_col};
+            vga_write_cell(pos, ' ');
         }
     } else if (c == '\t') {
         uint8_t next = (uint8_t)((s_vga_col + VGA_TAB_STOP) & ~(VGA_TAB_STOP - 1U));
@@ -105,12 +113,14 @@ void vga_putc(char c)
             s_vga_row++;
         } else {
             while (s_vga_col < next) {
-                vga_write_cell(s_vga_row, s_vga_col, ' ', s_vga_attr);
+                const struct vga_pos pos = {s_vga_row, s_vga_col};
+                vga_write_cell(pos, ' ');
                 s_vga_col++;
             }
         }
     } else {
-        vga_write_cell(s_vga_row, s_vga_col, c, s_vga_attr);
+        const struct vga_pos pos = {s_vga_row, s_vga_col};
+        vga_write_cell(pos, c);
         s_vga_col++;
         if (s_vga_col >= VGA_COLS) {
             s_vga_col = 0U;

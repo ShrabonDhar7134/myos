@@ -11,6 +11,7 @@
 #include "vga.h"
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define PANIC_MSG_BUF_SIZE 256U
 

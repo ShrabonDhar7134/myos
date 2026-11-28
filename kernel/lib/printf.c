@@ -7,8 +7,9 @@
 #include "kprintf.h"
 #include "arch/hal.h"
 #include "kstring.h"
-#include <stdbool.h>
 #include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define KPRINTF_BUF_SIZE 256U
@@ -26,6 +27,11 @@ struct fmt_opts {
     size_t width;
 };
 
+struct fmt_pad {
+    char ch;
+    size_t count;
+};
+
 static void fmt_emit_char(struct fmt_state *st, char c)
 {
     if ((st->buf != NULL) && (st->size > 0U) && (st->total < (st->size - 1U))) {
@@ -34,10 +40,10 @@ static void fmt_emit_char(struct fmt_state *st, char c)
     st->total++;
 }
 
-static void fmt_emit_pad(struct fmt_state *st, char pad_ch, size_t count)
+static void fmt_emit_pad(struct fmt_state *st, struct fmt_pad pad)
 {
-    for (size_t i = 0U; i < count; i++) {
-        fmt_emit_char(st, pad_ch);
+    for (size_t i = 0U; i < pad.count; i++) {
+        fmt_emit_char(st, pad.ch);
     }
 }
 
@@ -49,13 +55,13 @@ static void fmt_emit_str(struct fmt_state *st, const char *s,
     const size_t pad = (opts->width > len) ? (opts->width - len) : 0U;
 
     if (!opts->left_align) {
-        fmt_emit_pad(st, ' ', pad);
+        fmt_emit_pad(st, (struct fmt_pad){' ', pad});
     }
     for (size_t i = 0U; i < len; i++) {
         fmt_emit_char(st, str[i]);
     }
     if (opts->left_align) {
-        fmt_emit_pad(st, ' ', pad);
+        fmt_emit_pad(st, (struct fmt_pad){' ', pad});
     }
 }
 
@@ -89,7 +95,7 @@ static void fmt_emit_number(struct fmt_state *st, uintptr_t mag, bool negative,
     const char pad_ch = (opts->zero_pad && !opts->left_align) ? '0' : ' ';
 
     if (!opts->left_align && (pad_ch == ' ')) {
-        fmt_emit_pad(st, ' ', pad);
+        fmt_emit_pad(st, (struct fmt_pad){' ', pad});
     }
     if (negative) {
         fmt_emit_char(st, '-');
@@ -98,13 +104,13 @@ static void fmt_emit_number(struct fmt_state *st, uintptr_t mag, bool negative,
         fmt_emit_char(st, prefix[i]);
     }
     if (!opts->left_align && (pad_ch == '0')) {
-        fmt_emit_pad(st, '0', pad);
+        fmt_emit_pad(st, (struct fmt_pad){'0', pad});
     }
     for (size_t i = dlen; i > 0U; i--) {
         fmt_emit_char(st, digits[i - 1U]);
     }
     if (opts->left_align) {
-        fmt_emit_pad(st, ' ', pad);
+        fmt_emit_pad(st, (struct fmt_pad){' ', pad});
     }
 }
 
@@ -136,11 +142,11 @@ static void fmt_handle_spec(struct fmt_state *st, char spec,
         const char ch = (char)va_arg(*ap, int);
         const size_t pad = (opts->width > 1U) ? (opts->width - 1U) : 0U;
         if (!opts->left_align) {
-            fmt_emit_pad(st, ' ', pad);
+            fmt_emit_pad(st, (struct fmt_pad){' ', pad});
         }
         fmt_emit_char(st, ch);
         if (opts->left_align) {
-            fmt_emit_pad(st, ' ', pad);
+            fmt_emit_pad(st, (struct fmt_pad){' ', pad});
         }
     } else if (spec == 's') {
         fmt_emit_str(st, va_arg(*ap, const char *), opts);

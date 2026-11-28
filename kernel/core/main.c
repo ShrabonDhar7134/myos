@@ -93,7 +93,7 @@ static void run_kernel_selftests(void)
     KASSERT(kmemcpy_checked(buf, sizeof(buf), src, sizeof(src)) == KSAFE_OK);
     KASSERT(kmemcpy_checked(buf, 2U, src, sizeof(src)) != KSAFE_OK);
     KASSERT(kstrlen("MyOS") == 4U);
-    KASSERT(kmemcmp(buf, src, sizeof(src)) == 0);
+    KASSERT(kmemcmp((struct kmem_pair){.a = buf, .b = src, .len = sizeof(src)}) == 0);
 }
 
 void kmain(const struct myos_bootinfo *bootinfo);

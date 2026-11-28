@@ -7,30 +7,28 @@
  * the underlying k* loops or wrappers back into recursive calls to themselves.
  */
 
+#include "kcompiler.h"
 #include "kstring.h"
 #include <stddef.h>
+#include <stdint.h>
 
-void *memcpy(void *dst, const void *src, size_t n);
-void *memset(void *dst, int val, size_t n);
-void *memmove(void *dst, const void *src, size_t n);
-int memcmp(const void *a, const void *b, size_t n);
-
-void *memcpy(void *dst, const void *src, size_t n)
+/* NOLINT: freestanding runtime symbols cannot include hosted <string.h>. */
+void *memcpy(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) */
 {
-    return kmemcpy(dst, src, n);
+    return kmemcpy(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) */
 }
 
-void *memset(void *dst, int val, size_t n)
+void *memset(void *dst, int val, size_t n) /* NOLINT(misc-include-cleaner) */
 {
-    return kmemset(dst, val, n);
+    return kmemset(dst, (struct kmem_fill){.byte = (uint8_t)(unsigned int)val, .len = n}); /* NOLINT(misc-include-cleaner) */
 }
 
-void *memmove(void *dst, const void *src, size_t n)
+void *memmove(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) */
 {
-    return kmemmove(dst, src, n);
+    return kmemmove(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) */
 }
 
-int memcmp(const void *a, const void *b, size_t n)
+int memcmp(const void *a, const void *b, size_t n) /* NOLINT(misc-include-cleaner) */
 {
-    return kmemcmp(a, b, n);
+    return kmemcmp((struct kmem_pair){.a = a, .b = b, .len = n}); /* NOLINT(misc-include-cleaner) */
 }

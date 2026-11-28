@@ -7,51 +7,51 @@
  */
 
 #include "kstring.h"
+#include <stddef.h>
 #include <stdint.h>
 
-void *kmemcpy(void *dst, const void *src, size_t n)
+void *kmemcpy(void *dst, struct kmem_cregion src)
 {
     uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
+    const uint8_t *s = (const uint8_t *)src.ptr;
 
     if ((d == NULL) || (s == NULL)) {
         return dst;
     }
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0U; i < src.len; i++) {
         d[i] = s[i];
     }
     return dst;
 }
 
-void *kmemset(void *dst, int val, size_t n)
+void *kmemset(void *dst, struct kmem_fill fill)
 {
     uint8_t *d = (uint8_t *)dst;
-    const uint8_t byte_val = (uint8_t)(unsigned int)val;
 
     if (d == NULL) {
         return dst;
     }
-    for (size_t i = 0; i < n; i++) {
-        d[i] = byte_val;
+    for (size_t i = 0U; i < fill.len; i++) {
+        d[i] = fill.byte;
     }
     return dst;
 }
 
-void *kmemmove(void *dst, const void *src, size_t n)
+void *kmemmove(void *dst, struct kmem_cregion src)
 {
     uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
+    const uint8_t *s = (const uint8_t *)src.ptr;
 
-    if ((d == NULL) || (s == NULL) || (n == 0U)) {
+    if ((d == NULL) || (s == NULL) || (src.len == 0U)) {
         return dst;
     }
     /* Cast to uintptr_t so ordering arbitrary pointers avoids C11 UB. */
     if ((uintptr_t)d < (uintptr_t)s) {
-        for (size_t i = 0; i < n; i++) {
+        for (size_t i = 0U; i < src.len; i++) {
             d[i] = s[i];
         }
     } else if ((uintptr_t)d > (uintptr_t)s) {
-        for (size_t i = n; i > 0U; i--) {
+        for (size_t i = src.len; i > 0U; i--) {
             d[i - 1U] = s[i - 1U];
         }
     } else {
@@ -60,12 +60,12 @@ void *kmemmove(void *dst, const void *src, size_t n)
     return dst;
 }
 
-int kmemcmp(const void *a, const void *b, size_t n)
+int kmemcmp(struct kmem_pair pair)
 {
-    const uint8_t *pa = (const uint8_t *)a;
-    const uint8_t *pb = (const uint8_t *)b;
+    const uint8_t *pa = (const uint8_t *)pair.a;
+    const uint8_t *pb = (const uint8_t *)pair.b;
 
-    if (n == 0U) {
+    if (pair.len == 0U) {
         return 0;
     }
     if ((pa == NULL) || (pb == NULL)) {
@@ -74,7 +74,7 @@ int kmemcmp(const void *a, const void *b, size_t n)
         }
         return (pa == NULL) ? -1 : 1;
     }
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0U; i < pair.len; i++) {
         if (pa[i] != pb[i]) {
             return (pa[i] < pb[i]) ? -1 : 1;
         }
