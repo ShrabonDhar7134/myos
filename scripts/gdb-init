@@ -54,14 +54,41 @@ continue
 #   end
 
 # ========================================================================
-# AFTER STAGE 2: PROTECTED MODE TRANSITION (Experiment 4+)
+# STAGE 2 & PROTECTED MODE DEBUGGING (Experiment 4a)
 # ========================================================================
-# After the boot sector jumps to protected mode (32-bit),
-# you MUST manually switch architecture to i386:
+# Stage 2 loads at 0x7E00 (magic 'MY' at 0x7E00, entry at 0x7E02).
+# Key addresses in current build/stage2.bin:
+#   break *0x7E02   # Stage 2 real-mode entry
+#   break *0x7E7A   # Just before CR0.PE write (CR0 bit 0 == 0)
+#   break *0x806A   # pm_entry (first 32-bit instruction after ljmp)
+#   break *0x807E   # After DS/ES/FS/GS/SS=0x10 and ESP=0x90000 reloads
 #
+# After hitting pm_entry (*0x806A), you MUST switch GDB to 32-bit mode:
 #   (gdb) set architecture i386
+#   (gdb) info registers
+#   (gdb) x/10i $pc
 #
-# Then set breakpoints at 32-bit addresses:
+# Inspect GDT at gdt_start (0x8158):
+#   (gdb) x/6gx 0x8158
+#
+# Helper command: dump boot info at 0x500 and first 4 E820 entries
+define dump_bootinfo
+  echo --- BootInfo header (0x500: magic, boot_drive, e820_count, reserved) ---\n
+  x/6wx 0x500
+  echo --- E820 entry 0 (0x510) ---\n
+  x/6wx 0x510
+  echo --- E820 entry 1 (0x528) ---\n
+  x/6wx 0x528
+  echo --- E820 entry 2 (0x540) ---\n
+  x/6wx 0x540
+  echo --- E820 entry 3 (0x558) ---\n
+  x/6wx 0x558
+end
+
+# ========================================================================
+# AFTER STAGE 2: KERNEL TRANSITION (Experiment 4b+)
+# ========================================================================
+# Once the kernel ELF is loaded, set breakpoints at 32-bit addresses:
 #   - Kernel physical entry: 0x00100000 (1 MiB)
 #   - Kernel virtual entry:  0xC0100000 (high half, after paging enabled)
 
