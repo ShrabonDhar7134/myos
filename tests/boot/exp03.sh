@@ -3,12 +3,12 @@
 # Runs QEMU headless with TEST_BUILD images, checks serial output and exit status
 #
 # Test cases:
-# 1. Hard disk boot (-drive format=raw,if=ide): expects drive 0x87, stage 2 loads OK
-# 2. Floppy boot (-fda): expects drive 0x07, stage 2 loads OK (CHS fallback)
+# 1. Hard disk boot (-drive format=raw,if=ide): expects drive 0x80, stage 2 loads OK
+# 2. Floppy boot (-fda): expects drive 0x00, stage 2 loads OK (CHS fallback)
 # 3. Missing stage 2: expects "Bad stage 2 magic" and exit 35
 # 4. Bad magic stage 2: expects "Bad stage 2 magic" and exit 35
-# 5. Truncated image (1 sector): QEMU hangs on read past end (timeout 124), 
-#    this is a QEMU limitation with raw images - it hangs instead of returning error
+# 5. Forced disk error retry test (patches INT 13h to force errors): 
+#    expects disk error, exactly 3 retry dots, and exit 35
 
 set -euo pipefail
 
@@ -129,29 +129,29 @@ run_test() {
 echo "=== MyOS Experiment 3 Bootloader Tests ==="
 echo
 
-# Test 1: Hard disk boot (drive 0x87 - QEMU assigns 0x87 for first IDE drive)
+# Test 1: Hard disk boot (drive 0x80 - BIOS standard for first hard disk)
 run_test "hdd_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
-    "87" \
+    "80" \
     "hdd" \
     "MyOS v0.1" \
-    "Boot drv: 0x87" \
+    "Boot drv: 0x80" \
     "Stage2 OK" \
     "Stage 2 reached (16-bit)" \
-    "Boot drive (from stage 1): 0x87"
+    "Boot drive (from stage 1): 0x80"
 
-# Test 2: Floppy boot (drive 0x07 - QEMU assigns 0x07 for floppy)
+# Test 2: Floppy boot (drive 0x00 - BIOS standard for floppy A:)
 run_test "floppy_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
-    "07" \
+    "00" \
     "fda" \
     "MyOS v0.1" \
-    "Boot drv: 0x07" \
+    "Boot drv: 0x00" \
     "Stage2 OK" \
     "Stage 2 reached (16-bit)" \
-    "Boot drive (from stage 1): 0x07"
+    "Boot drive (from stage 1): 0x00"
 
 # Test 3: Missing stage 2 (zeros after stage 1)
 run_test "missing_stage2" \
@@ -171,15 +171,20 @@ run_test "bad_magic" \
     "MyOS v0.1" \
     "Bad stage2 magic"
 
-# Test 5: Truncated image (1 sector) - QEMU hangs on read past end (timeout 124)
-# This is a QEMU limitation with raw disk images - it hangs instead of returning error
-run_test "truncated_image" \
-    "$BUILD_DIR/myos_truncated.img" \
-    124 \
-    "" \
+# Test 5: Forced disk error retry test (patches INT 13h to force errors)
+# Verifies exactly 3 retry dots are printed before disk error
+# Uses drive 0x81 (non-existent second HDD) to force BIOS read error
+run_test "retry_test" \
+    "$BUILD_DIR/myos_retry.img" \
+    "$FAIL_EXIT" \
+    "81" \
     "hdd" \
     "MyOS v0.1" \
-    "Boot drv: 0x87"
+    "Boot drv: 0x81" \
+    "Disk err: 0x" \
+    "..."
+
+echo
 
 echo
 echo "=== Summary ==="

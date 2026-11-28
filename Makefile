@@ -185,6 +185,43 @@ $(EXP03_TRUNCATED_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=1 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
+# Test: Invalid drive read error (uses drive 0xFF to trigger real BIOS error)
+EXP03_BADDRIMAGE_IMAGE := $(BUILD_DIR)/myos_baddrive.img
+EXP03_BADDRIMAGE_STAGE1_SRC := $(BOOT_DIR)/boot_baddrive.S
+EXP03_BADDRIMAGE_STAGE1_BIN := $(BUILD_DIR)/boot_baddrive.bin
+EXP03_BADDRIMAGE_STAGE2_BIN := $(BUILD_DIR)/stage2_baddrive.bin
+
+$(EXP03_BADDRIMAGE_STAGE1_BIN): $(EXP03_BADDRIMAGE_STAGE1_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_baddrive.o $(EXP03_BADDRIMAGE_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_baddrive.o
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
+
+$(EXP03_BADDRIMAGE_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_baddrive.o $(EXP03_STAGE2_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $@ $(BUILD_DIR)/stage2_baddrive.o
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
+
+# Test: Forced disk error retry test (patches INT 13h to force errors)
+EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
+EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
+
+$(EXP03_BADDRIMAGE_IMAGE): $(EXP03_BADDRIMAGE_STAGE1_BIN) $(EXP03_BADDRIMAGE_STAGE2_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=10 status=none
+	dd if=$(EXP03_BADDRIMAGE_STAGE1_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP03_BADDRIMAGE_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+
+# Test: Forced disk error retry test (patches INT 13h to force errors)
+EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
+EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
+
+$(EXP03_RETRY_STAGE1_BIN): $(EXP03_BADDRIMAGE_STAGE1_BIN) | $(BUILD_DIR)
+	$(SCRIPTS_DIR)/force_disk_error.py $(EXP03_BADDRIMAGE_STAGE1_BIN) $@
+
+$(EXP03_RETRY_IMAGE): $(EXP03_RETRY_STAGE1_BIN) $(EXP03_BADDRIMAGE_STAGE2_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=10 status=none
+	dd if=$(EXP03_RETRY_STAGE1_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP03_BADDRIMAGE_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+
 # ============================================================
 # Run targets
 # ============================================================
@@ -245,7 +282,7 @@ gdb:
 
 # Run smoke test (headless, checks serial log and exit code)
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_TRUNCATED_IMAGE)
+test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_BADDRIMAGE_IMAGE) $(EXP03_RETRY_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="

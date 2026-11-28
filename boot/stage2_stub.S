@@ -174,12 +174,16 @@ put_nibble:
 put_digit:
     addb $'0', %al
 put_char:
+    /* Screen: INT 10h AH=0x0E, BH=page, BL=color */
     pushw %ax
+    pushw %bx             /* Save BL/BH (clobbered by video call) */
     movb $VIDEO_TELETYPE, %ah
     movb $0x00, %bh
     movb $0x07, %bl
     int $INT_VIDEO
+    /* Serial */
     call com1_putc
+    popw %bx              /* Restore BL/BH */
     popw %ax
     ret
 
