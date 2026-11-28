@@ -4,19 +4,22 @@
 
 | Experiment | Tag | Goal |
 |------------|-----|------|
-| 1-2 | exp01-setup, exp02-smoke | Repository scaffold, build system, CI smoke test |
+| 1 | exp01-intro | Repository scaffold, build system, CI smoke test (Not for Evaluation) |
+| 2 | exp02-vm | VM setup and toolchain verification (Not for Evaluation) |
 | 3 | exp03-bootloader | BIOS boot sector loads stage-2 from disk (LBA) |
 | 4 | exp04-protected-mode | Enter 32-bit protected mode, GDT, flat memory model |
-| 5 | exp05-interrupts | IDT, PIC remapping, timer + keyboard ISRs |
-| 6 | exp06-memory | Physical page allocator, kernel heap, paging enable |
-| 7 | exp07-process | Task struct, context switch, scheduler, fork/exec skeleton |
-| 8 | exp08-sync | Spinlocks, mutexes, condition variables, semaphores |
-| 9 | exp09-ipc | Message passing, ports, capability-based rights |
-| 10 | exp10-filesystem | RAMdisk + simple FS (inodes, dirs, read/write) |
-| 11 | exp11-drivers | Serial, framebuffer, PS/2, PCI enumeration, IDE/AHCI stubs |
-| 12 | exp12-syscall | User/kernel boundary, syscall table, copy_from_user |
-| 13 | exp13-userland | libc wrapper, init, shell, basic commands (ls, cat, echo) |
-| 14 | exp14-integration | End-to-end demo: boot → shell → run user program |
+| 5 | exp05-syscall | System call interface, user/kernel boundary |
+| 6 | exp06-pcb | Process control block, task structure |
+| 7 | exp07-state-machine | Process state machine, context switching |
+| 8 | exp08-process-creation | Process creation, fork/exec |
+| 9 | exp09-scheduler | Scheduler implementation |
+| 10 | exp10-ipc | Inter-process communication |
+| 11 | exp11-sync | Synchronization primitives |
+| 12 | exp12-resource-alloc | Resource allocation |
+| 13 | exp13-paging | Paging and virtual memory |
+| 14 | exp14-filesystem | File system implementation |
+
+**Note**: exp01-setup is a historic alias for the scaffold and must not be deleted. Experiments 1 and 2 are "Not for Evaluation" per the lab sheet.
 
 ## Phase B: Hardening & Foundations
 - Kernel hardening: KASLR, stack canaries, RELRO, W^X, CET shadow stacks

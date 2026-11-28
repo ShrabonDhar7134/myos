@@ -1,7 +1,7 @@
 # MyOS Agent Rules
 
 ## Project Summary
-MyOS is a 32-bit x86 educational-to-professional operating system. Current phase: **Experiment 1-2 Scaffold** (repository setup, build system, smoke test). Target: 14 university lab experiments (exp03-bootloader through exp16), then phased evolution to a secure communications OS.
+MyOS is a 32-bit x86 educational-to-professional operating system. Current phase: **Experiment 1-2 Scaffold** (repository setup, build system, smoke test). Target: 14 university lab experiments (exp03-bootloader through exp14-filesystem), then phased evolution to a secure communications OS. Experiments 1 and 2 are "Not for Evaluation" per the lab sheet; exp01-setup is a historic alias for the scaffold and must not be deleted.
 
 ## Toolchain & Commands
 - **Host**: Ubuntu 24.04, GCC/Clang, GNU Binutils, QEMU, GDB
@@ -15,15 +15,16 @@ make image         # Create build/os.img
 make run           # QEMU with serial stdio, -d int,cpu_reset -D build/qemu.log
 make run-headless  # QEMU -display none -serial file:build/serial.log -device isa-debug-exit
 make debug         # QEMU -s -S (paused), attach with: gdb -x scripts/gdb-init
+make gdb           # Run gdb from repo root with scripts/gdb-init
 make test          # Run tests/boot/smoke.sh (headless, checks serial log, returns PASS/FAIL)
-make lint          # cppcheck + clang-tidy on C sources (non-failing if no sources)
+make lint          # cppcheck + clang-tidy on C sources (fails on warnings when sources exist)
 make clean         # Remove build/
 ```
 
 ## Coding Rules
 1. **No undefined behaviour**: Strict C11, `-Wall -Wextra -Werror`, `-fno-pic -fno-stack-protector` (temporary)
-2. **No unbounded copies**: Every buffer operation uses explicit length; `memcpy_s`/`strlcpy` patterns only
-3. **Overflow-checked sizes**: All arithmetic on sizes/offsets uses checked helpers (e.g., `size_add_overflow`)
+2. **No unbounded copies**: Every buffer operation uses explicit length; `kmemcpy_checked`/`kstrlcpy` patterns only (see `kernel/include/ksafe.h` in Exp 4+)
+3. **Overflow-checked sizes**: All arithmetic on sizes/offsets uses checked helpers (e.g., `__builtin_add_overflow`, `__builtin_sub_overflow`, `__builtin_mul_overflow` via thin wrappers in `kernel/include/ksafe.h` in Exp 4+)
 4. **No magic numbers**: Named constants in headers (e.g., `SECTOR_SIZE`, `PAGE_SIZE`, `COM1_PORT`)
 5. **Hardware documentation**: Every function touching hardware cites the datasheet/manual section in a comment
 6. **Small functions**: One logical operation per function; aim for < 30 lines

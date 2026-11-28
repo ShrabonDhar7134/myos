@@ -32,14 +32,16 @@
 | Rowhammer / DRAM disturbance | Requires ECC + targeted refresh; mitigated in hardware config |
 | Speculative execution (Spectre/Meltdown) | Mitigated via retpoline, IBRS, KPTI in Phase B; not eliminated |
 
-## Mitigation Plan per Attacker
+---
+
+## Applies to the Current 32-bit i386/QEMU Target
 
 ### Malicious User Program
 - **Capability-based syscalls**: No ambient authority; every operation requires a capability
 - **copy_from_user / copy_to_user**: All user pointers validated, bounded, fault-safe
-- **W^X enforcement**: No writable+executable pages; JIT requires capability
-- **Stack canaries + CET shadow stacks** (Phase B): Detect/prevent ROP
-- **KASLR + FG-KASLR** (Phase B): Randomize kernel and module base addresses
+- **W^X enforcement**: No writable+executable pages; explicit W-to-X transitions required, no dual mapping
+- **Stack canaries** (Phase B): Detect/prevent ROP
+- **KASLR** (Phase B): Randomize kernel and module base addresses
 - **Seccomp-like syscall filtering**: Per-process syscall allowlist via capabilities
 
 ### Malicious Disk Image
@@ -54,16 +56,27 @@
 - **Constant-time crypto**: Vetted library (mbedTLS/boringssl), no custom implementations
 - **Rate limiting + DoS mitigation**: Per-capability quotas, backpressure
 
-### Physical Attacker
+### Physical Attacker (Limited)
 - **Full-disk encryption** (Phase B): AES-XTS, key sealed to TPM PCRs (boot integrity)
-- **IOMMU / DMA protection** (Phase B): VT-d / AMD-Vi, kernel controls DMA domains
-- **Memory encryption** (Phase H): TME / SEV-SNP on supported platforms
 - **Secure boot + measured boot**: PCRs extend through boot chain
 
 ### Tampered Bootloader
 - **Hardware root of trust**: TPM / Platform Key → KEK → DB (UEFI) or signed stage-1 (BIOS)
 - **Rollback protection**: Monotonic counter in TPM/NVRAM for kernel version
 - **Reproducible builds** (Phase G): Anyone can verify binary matches source
+
+---
+
+## Deferred (Needs UEFI, x86-64, or ARM64)
+
+The following mitigations require hardware features not present in the 32-bit i386/QEMU target and are deferred to later phases:
+
+- **CET shadow stacks / IBT**: Requires x86-64 with CET support (Phase B+ on x86-64)
+- **VT-d / AMD-Vi (IOMMU)**: Requires x86-64 with virtualization extensions
+- **TME / SEV-SNP (Memory encryption)**: Requires x86-64 or ARM64 with hardware support
+- **TPM 2.0 / PCR sealing**: Requires UEFI firmware with TPM support
+- **Pointer Authentication (PAC) / MTE**: Requires ARM64 (Phase H)
+- **AVF / VMNet**: Requires Apple Silicon / ARM64 (Phase H)
 
 ## Security Principles Applied
 - **Least privilege**: Capabilities, not ACLs

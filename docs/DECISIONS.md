@@ -47,9 +47,9 @@ MyOS must satisfy a university OS lab curriculum that targets 32-bit x86 (i386) 
 ## Decision
 - Target **i386 (32-bit protected mode)** for Phases A–G.
 - Run **only on QEMU** (qemu-system-i386) — no real hardware.
-- Design a **Hardware Abstraction Layer (HAL)** from day one: all architecture-specific code lives under `arch/x86/` behind stable interfaces (`arch/hal.h`).
+- Design a **Hardware Abstraction Layer (HAL)** from day one: all architecture-specific code lives under `kernel/arch/x86/` behind stable interfaces (`kernel/arch/hal.h`).
 - The HAL interfaces cover: CPU init, paging, interrupts, timers, serial I/O, PCI, SMP.
-- Phase H will implement `arch/arm64/` against the same HAL.
+- Phase H will implement `kernel/arch/arm64/` against the same HAL.
 
 ## Consequences
 ### Positive
@@ -89,7 +89,7 @@ Language choice affects toolchain complexity, hiring/teaching pool, and long-ter
 
 ## Decision
 - **Implementation language**: C11 (freestanding, `-ffreestanding -nostdlib`).
-- **Assembly**: GNU Assembler (GAS), AT&T syntax default; `.intel_syntax noprefix` permitted per-file for clarity (e.g., boot sector, context switch).
+- **Assembly**: GNU Assembler (GAS), AT&T syntax default.
 - **No Rust** in Phases A–G. Re-evaluate at Phase H (ARM64 port) or if a vetted Rust HAL crate matures.
 - **Toolchain**: Host GCC/Clang with `-m32` for cross-compilation; later replace with `i686-elf-*` toolchain.
 
@@ -106,7 +106,7 @@ Language choice affects toolchain complexity, hiring/teaching pool, and long-ter
 - Higher risk of use-after-free, double-free, buffer overflow — mitigated by rules (overflow-checked arithmetic, bounded copies, slab allocator with redzones in Phase B).
 
 ### Neutral
-- GAS AT&T syntax is standard on Linux; `.intel_syntax` allowed where it improves readability (boot, context switch).
+- GAS AT&T syntax is standard on Linux.
 - C11 `_Generic`, `_Static_assert`, `alignas` used for compile-time checks.
 
 ## Alternatives Considered
@@ -118,3 +118,135 @@ Language choice affects toolchain complexity, hiring/teaching pool, and long-ter
 - C11 Standard (ISO/IEC 9899:2011)
 - GNU Assembler Manual
 - Linux kernel coding style (reference for C kernel conventions)
+
+---
+
+## ADR-003: Assembly Syntax is AT&T Everywhere
+
+## Status
+Accepted
+
+## Context
+The project uses GNU Assembler (GAS) which defaults to AT&T syntax. Previous documentation mentioned Intel syntax as an option for clarity.
+
+## Decision
+- **Assembly syntax**: AT&T syntax (GAS default) everywhere, no exceptions.
+- Remove all references to `.intel_syntax noprefix` or Intel syntax from documentation and code comments.
+- This includes boot sector, context switch, and all other assembly files.
+
+## Consequences
+### Positive
+- Consistency across all assembly files.
+- No need to switch syntax modes mentally.
+- Standard on Linux/GNU toolchain.
+
+### Negative
+- Some developers find AT&T syntax less readable for x86.
+- Intel syntax reference materials need mental translation.
+
+### Neutral
+- AT&T syntax is the GAS default and well-supported.
+
+## Alternatives Considered
+- **Intel syntax everywhere**: Rejected — requires `.intel_syntax noprefix` in every file, not the default.
+- **Per-file choice**: Rejected — leads to inconsistency.
+
+## References
+- GNU Assembler Manual
+- ADR-002
+
+---
+
+## ADR-004: Official Experiment Tags
+
+## Status
+Accepted
+
+## Context
+The university lab sheet defines exactly 14 experiments with specific tags. Previous documentation had incorrect tags (up to exp16) and wrong experiment names.
+
+## Decision
+Official experiment tags are exactly:
+- exp01-intro (Not for Evaluation)
+- exp02-vm (Not for Evaluation)
+- exp03-bootloader
+- exp04-protected-mode
+- exp05-syscall
+- exp06-pcb
+- exp07-state-machine
+- exp08-process-creation
+- exp09-scheduler
+- exp10-ipc
+- exp11-sync
+- exp12-resource-alloc
+- exp13-paging
+- exp14-filesystem
+
+exp01-setup is a historic alias for the scaffold and must not be deleted.
+
+## Consequences
+### Positive
+- Aligns with lab sheet requirements.
+- Clear naming convention.
+- Historic tag preserved.
+
+### Negative
+- None.
+
+### Neutral
+- Requires updating all documentation.
+
+## Alternatives Considered
+- **Keep old tags**: Rejected — does not match lab sheet.
+
+## References
+- University lab sheet
+- ROADMAP.md
+
+---
+
+## ADR-005: Directory Layout
+
+## Status
+Accepted
+
+## Context
+The project needs a clear directory structure separating kernel-private headers, shared headers (kernel/user), userland headers, and architecture-specific code.
+
+## Decision
+Directory layout:
+- `include/myos/` — headers shared by kernel and user space (syscall numbers, errno, capability types, ABI structs)
+- `kernel/include/` — kernel-private headers
+- `user/include/` — userland headers
+- `kernel/arch/x86/` — architecture-specific code
+- `kernel/arch/hal.h` — HAL interface
+- `boot/` — boot sector and stage-2 loader
+- `kernel/{core,mm,proc,ipc,sync,fs,drivers,syscall}/` — kernel subsystems
+- `user/{libmyos,init,shell,bridge,tools}/` — userland
+- `host-tools/` — build-time tools
+- `tests/{boot,attacks}/` — test suites
+- `scripts/` — helper scripts
+- `docs/` — documentation
+- `build/` — build output (gitignored)
+
+All empty directories kept with `.gitkeep`.
+
+## Consequences
+### Positive
+- Clear separation of concerns.
+- Shared headers in `include/myos/` prevent duplication.
+- Architecture-specific code isolated in `kernel/arch/`.
+
+### Negative
+- More directories to manage.
+
+### Neutral
+- Standard practice in OS projects.
+
+## Alternatives Considered
+- **Flat include/**: Rejected — no separation between kernel/user/shared.
+- **arch/ at root**: Rejected — architecture code is kernel-specific.
+
+## References
+- ARCHITECTURE.md
+- Linux kernel source layout

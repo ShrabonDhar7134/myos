@@ -21,6 +21,7 @@ REQUIRED_TOOLS=(
     "dd"
     "stat"
     "bash"
+    "xxd"
 )
 
 OPTIONAL_TOOLS=(
@@ -36,7 +37,8 @@ echo
 
 for tool in "${REQUIRED_TOOLS[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
-        version=$($tool --version 2>/dev/null | head -1 || echo "unknown")
+        # Avoid SIGPIPE from head -1 under pipefail: use process substitution
+        IFS= read -r version < <("$tool" --version 2>/dev/null) || version="unknown"
         printf "${GREEN}✓${NC} %-20s %s\n" "$tool" "$version"
     else
         printf "${RED}✗${NC} %-20s ${RED}MISSING (required)${NC}\n" "$tool"
@@ -48,18 +50,31 @@ echo
 echo "Optional tools (for linting):"
 for tool in "${OPTIONAL_TOOLS[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
-        version=$($tool --version 2>/dev/null | head -1 || echo "unknown")
+        IFS= read -r version < <("$tool" --version 2>/dev/null) || version="unknown"
         printf "${GREEN}✓${NC} %-20s %s\n" "$tool" "$version"
     else
         printf "${YELLOW}⚠${NC} %-20s ${YELLOW}not installed${NC}\n" "$tool"
     fi
 done
 
+# Probe: compile AND link a tiny freestanding program
+echo
+echo "Freestanding toolchain probe:"
+probe_src='void _start(void){for(;;);}'
+if printf '%s' "$probe_src" | gcc -m32 -x c -std=c11 -ffreestanding -nostdlib \
+    -fno-pic -fno-pie -fno-stack-protector -fcf-protection=none \
+    -no-pie -Wl,-m,elf_i386 -static -o /dev/null - 2>/dev/null; then
+    printf "${GREEN}✓${NC} %-20s %s\n" "freestanding probe" "compile+link OK"
+else
+    printf "${RED}✗${NC} %-20s ${RED}FAILED${NC}\n" "freestanding probe" "compile or link failed"
+    missing=1
+fi
+
 echo
 if [ $missing -eq 0 ]; then
     echo -e "${GREEN}All required tools present.${NC}"
     exit 0
 else
-    echo -e "${RED}Some required tools are missing. Please install them.${NC}"
+    echo -e "${RED}Some required tools are missing or probe failed.${NC}"
     exit 1
 fi

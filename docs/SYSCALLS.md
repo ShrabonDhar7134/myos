@@ -1,5 +1,15 @@
 # MyOS Syscall Table
 
+## i386 Syscall ABI
+
+- **Instruction**: `int 0x80`
+- **Syscall number**: `eax`
+- **Arguments** (up to 6): `ebx`, `ecx`, `edx`, `esi`, `edi`, `ebp`
+- **Return value**: `eax`
+- **Errors**: Negative values are `-errno` (e.g., `-EINVAL`, `-ENOENT`, `-EPERM`)
+- **Preserved registers**: All other registers preserved across the syscall
+- **64-bit values**: Passed as pairs of 32-bit registers (low in first, high in second) or via pointer to a user-space struct
+
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
 | 0 | sys_exit | int code | never | none | planned |
@@ -7,7 +17,7 @@
 | 2 | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
 | 3 | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |
 | 4 | sys_yield | void | 0 | none | planned |
-| 5 | sys_cap_create | cap_type_t type, uint32_t rights, void *obj | cap_t / -err | CAP_CAP_CREATE | planned |
+| 5 | sys_cap_create | cap_type_t type, uint32_t rights, uint32_t param1, uint32_t param2 | cap_t / -err | CAP_CAP_CREATE | planned |
 | 6 | sys_cap_invoke | cap_t cap, uint32_t op, void *args, size_t arglen | int / -err | (cap-dependent) | planned |
 | 7 | sys_cap_delete | cap_t cap | int / -err | CAP_CAP_DELETE | planned |
 | 8 | sys_ipc_send | port_t port, const void *msg, size_t len, cap_t *caps, uint32_t ncap | int / -err | CAP_IPC_SEND | planned |
@@ -31,7 +41,7 @@
 **Notes:**
 - Syscall numbers are fixed for ABI stability; new syscalls append.
 - All pointer arguments go through `copy_from_user` / `copy_to_user` in the kernel.
-- Capabilities are unforgeable handles (kernel-object references with embedded rights).
+- Capabilities are opaque integer handles (unforgeable, kernel-managed). `sys_cap_create` never takes a raw kernel object pointer from user space; it takes an object-type enum (`cap_type_t`) plus parameters.
 - `CAP_*` constants defined in `include/myos/capability.h` (future).
 - Error returns: negative errno (e.g., `-EINVAL`, `-ENOENT`, `-EPERM`).
 - Variadic `sys_debug_log` only available in debug builds; removed in release.

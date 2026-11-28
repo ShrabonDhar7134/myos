@@ -1,7 +1,7 @@
 /*
- * MyOS Smoke Test Boot Sector
- * 512 bytes, writes marker to COM1 (0x3F8), exits via isa-debug-exit (0xF4)
- * Intel syntax for clarity
+ * MyOS Smoke Test Boot Sector (positive test)
+ * 512 bytes, writes marker 'M' to COM1 (0x3F8), exits via isa-debug-exit (0xF4) with value 0x10
+ * Expected QEMU exit status: (0x10 << 1) | 1 = 33 (PASS)
  */
 
 .code16
@@ -56,17 +56,13 @@ _start:
     testb $0x40, %al       /* TEMT bit */
     jz 2b
 
-/* Exit QEMU via isa-debug-exit (port 0x501) with code 0 (success) - use 16-bit write */
-    movw $0x0501, %dx
-    movw $0x00, %ax
-    outw %ax, %dx
-
-/* Write marker 'X' after exit attempt (should not appear if exit works) */
-    movw $0x3F8, %dx
-    movb $0x58, %al
+/* Exit QEMU via isa-debug-exit (port 0xF4) with value 0x10 (success) */
+/* QEMU exit status = (value << 1) | 1 = (0x10 << 1) | 1 = 0x21 = 33 */
+    movw $0x00F4, %dx
+    movb $0x10, %al
     outb %al, %dx
 
-/* Halt (should not reach here) */
+/* Halt (should not reach here if isa-debug-exit works) */
 3:
     hlt
     jmp 3b

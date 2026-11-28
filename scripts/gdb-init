@@ -1,12 +1,20 @@
 # MyOS GDB Initialization Script
-# Usage: gdb -x scripts/gdb-init
+# Usage: gdb -x scripts/gdb-init   (MUST be run from the repository root)
 # Attaches to QEMU started with: make debug
+#
+# gdb-target-i8086.xml: matches QEMU 8.2.2 register layout; may need regeneration
+# for other QEMU versions.
+
+# Disable OS ABI guessing and override QEMU's i386 XML target description
+# with an i8086-tagged equivalent so GDB disassembles 16-bit real-mode code
+# accurately while preserving QEMU's 344-byte register packet layout.
+set osabi none
+set tdesc filename scripts/gdb-target-i8086.xml
 
 # Connect to QEMU's GDB stub (port 1234)
 target remote :1234
 
 # At boot, the CPU is in 16-bit real mode (BIOS).
-# Set architecture to i8086 for real-mode debugging.
 set architecture i8086
 
 # The boot sector loads at 0x7C00. Set a breakpoint at the entry point.
@@ -15,10 +23,16 @@ break *0x7C00
 # Continue to the breakpoint
 continue
 
+# ========================================================================
 # After the boot sector jumps to protected mode (32-bit),
-# you MUST switch architecture to i386:
+# you MUST manually switch architecture to i386:
+#
 #   (gdb) set architecture i386
-# Then set breakpoints at 32-bit addresses (e.g., kernel entry at 0x100000 or 0xC0100000).
+#
+# Then set breakpoints at 32-bit addresses:
+#   - Kernel physical entry: 0x00100000 (1 MiB)
+#   - Kernel virtual entry:  0xC0100000 (high half, after paging enabled)
+# ========================================================================
 
 # Useful commands for debugging:
 #   info registers          - Show all registers
@@ -26,5 +40,6 @@ continue
 #   x/32xb 0x7C00           - Examine boot sector bytes
 #   set disassembly-flavor intel  - Use Intel syntax (optional)
 
-# When QEMU hits the isa-debug-exit device (port 0xF4), it will exit.
-# The exit code is in AL register (0 = success, non-zero = failure).
+# When QEMU hits the isa-debug-exit device (port 0xF4), it will exit with (value << 1) | 1.
+# Writing 0x10 to port 0xF4 produces host exit status 33 (PASS).
+# Writing 0x11 to port 0xF4 produces host exit status 35 (FAIL).
