@@ -263,7 +263,11 @@ e820_loop:
     movl $E820_FUNC, %eax
     movl $E820_SMAP_MAGIC, %edx
     movl $E820_ENTRY_SIZE, %ecx
+#if defined(TEST_BUILD) && defined(TEST_FORCE_NO_E820)
+    stc
+#else
     int $INT_SYSTEM
+#endif
     jc e820_carry_set
 
     cmpl $E820_SMAP_MAGIC, %eax
@@ -330,6 +334,10 @@ e820_valid_found:
  *   Clobbers: AX (saves/restores BX, DS, ES, flags)
  * ============================================================ */
 a20_check:
+#if defined(TEST_BUILD) && defined(TEST_FORCE_A20_FAIL)
+    xorw %ax, %ax
+    ret
+#else
     pushf
     cli
     pushw %bx
@@ -367,6 +375,7 @@ a20_restore:
     popw %bx
     popf
     ret
+#endif
 
 #if defined(TEST_BUILD) && defined(TEST_DISABLE_A20)
 /* ============================================================
