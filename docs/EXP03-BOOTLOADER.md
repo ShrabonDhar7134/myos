@@ -120,8 +120,8 @@ Offset  Size  Field
 0       1     Packet size (0x10 = 16 bytes)
 1       1     Reserved (0)
 2       2     Sector count (1)
-4       2     Transfer buffer offset (0)
-6       2     Transfer buffer segment (0x0000)
+4       2     Transfer buffer offset (0x7E00)
+6       2     Transfer buffer segment (0x0000) -> 0000:7E00
 8       8     LBA (64-bit, little-endian) = 1
 ```
 
@@ -210,13 +210,14 @@ This value is used for:
 Disk reads can fail transiently (motor spin-up, seek settling). We retry **up to 3 times** with a disk reset between attempts:
 
 ```asm
+    movb $MAX_RETRIES, retry_left
 try_read:
-    ; ... attempt read ...
+    ; ... attempt read (LBA if use_lba==1, else CHS) ...
     jnc success
-    decb %cl           ; decrement retry counter
+    decb retry_left    ; decrement memory retry counter
     jz failed
     movb $0x00, %ah    ; AH=0x00 Reset disk
-    int $0x13
+    BIOS_INT13
     jmp try_read
 ```
 
@@ -231,8 +232,8 @@ try_read:
 | 0 | 1 | Packet size | 0x10 | 16 bytes |
 | 1 | 1 | Reserved | 0x00 | Must be 0 |
 | 2 | 2 | Sector count | 0x0001 | Read 1 sector |
-| 4 | 2 | Buffer offset | 0x0000 | Offset within segment |
-| 6 | 2 | Buffer segment | 0x0000 | Physical = 0x00000 |
+| 4 | 2 | Buffer offset | 0x7E00 | Offset within segment (`0000:7E00`) |
+| 6 | 2 | Buffer segment | 0x0000 | Physical = `0x07E00` (`0000:7E00`) |
 | 8 | 8 | LBA | 0x0000000000000001 | Sector 1 (64-bit LE) |
 
 ---
@@ -291,18 +292,28 @@ movw $crlf, %si; call puts
 
 ### Disk Read with Retry (max 3)
 ```asm
-movb $3, %cl                ; Retry counter
+    ; Check INT 13h extensions once at startup (use_lba = 1 or 0)
+    movw $0x55AA, %bx; movb $0x41, %ah; movb boot_drive, %dl; BIOS_INT13
+    jc use_chs
+    movb $1, use_lba
+    jmp retry_init
+use_chs:
+    movb $0, use_lba
+retry_init:
+    movb $3, retry_left         ; Retry counter in memory (never %cl)
 try_read:
-    ; Try LBA first (INT 13h AH=0x41 check, then AH=0x42)
-    movw $0x55AA, %bx; movb $0x41, %ah; movb boot_drive, %dl; int $0x13
-    jc try_chs               ; Extensions not supported
-    call read_lba            ; AH=0x42 with DAP
+    cmpb $1, use_lba
+    je try_read_lba
+    call read_chs               ; AH=0x02 CHS fallback (loads to 0000:7E00)
     jnc verify_stage2
-try_chs:
-    call read_chs            ; AH=0x02 CHS fallback
+    jmp read_failed_retry
+try_read_lba:
+    call read_lba               ; AH=0x42 with DAP (loads to 0000:7E00)
     jnc verify_stage2
-    decb %cl; jz read_failed
-    movb $0x00, %ah; int $0x13 ; Reset disk
+read_failed_retry:
+    decb retry_left
+    jz read_failed
+    movb $0x00, %ah; movb boot_drive, %dl; BIOS_INT13 ; Reset disk
     jmp try_read
 ```
 
@@ -338,7 +349,49 @@ ljmp $0x0000, $0x7E02        ; Stage 2 code after 2-byte magic
 
 ---
 
-## 12. 10 Likely Viva Questions with Model Answers
+## 12. Bugs Found and Fixed
+
+### (a) `put_char` clobbered `BX` (`Boot drv: 0x87`/`0x07` instead of `0x80`/`0x00`)
+- **Symptom:** The bootloader printed `Boot drv: 0x87` on hard disk and `Boot drv: 0x07` on floppy instead of `0x80` and `0x00`.
+- **Root cause:** `put_hex8` saved the input byte in `%bl` across both `put_nibble` calls, while `put_char` loaded `%bl = 0x07` (BIOS teletype video attribute) for `INT 10h AH=0x0E` without saving/restoring `%bx`, overwriting the low nibble in `%bl` with `7`.
+- **How found:** Inspecting `serial_hdd_boot.log` and `serial_floppy_boot.log` and tracing `%bx` across `put_hex8` → `put_nibble` → `put_char`.
+- **How fixed:** Added `pushw %bx` / `popw %bx` inside `put_char` in both `boot/boot.S` and `boot/stage2_stub.S`.
+
+### (b) Retry counter lived in `%cl` and was overwritten by `INT 13h AH=0x41` and `read_chs`
+- **Symptom:** If disk reads failed and fell back to `try_chs`, the retry loop never reached `0` and looped infinitely.
+- **Root cause:** The retry counter lived in `%cl`, which was overwritten both by `INT 13h AH=0x41` (BIOS returns the API subset bitmap in `CX`) and by `read_chs` (`movb $2, %cl` sets sector number 2, so `decb %cl` always produced `1`).
+- **How found:** Code review of the register contract across `try_read`, `INT 13h AH=0x41`, and `read_chs`.
+- **How fixed:** Moved the extension check (`use_lba`) out of the retry loop so it runs once at startup, and moved the retry counter from `%cl` into memory (`retry_left` in `boot/boot.S`).
+
+### (c) Old `retry_test` exercised a different file and used regex `grep` (`"..."` matched anything)
+- **Symptom:** `retry_test` reported `PASS` claiming 3 retry dots while the serial log actually contained only 2 dots (`..`), and it never executed `boot/boot.S`.
+- **Root cause:** `retry_test` built a separate file (`boot/boot_baddrive.S`) that jumped to `read_failed` before printing the 3rd dot, and `tests/boot/exp03.sh` ran `grep -q "..."` where `.` is a regex wildcard matching any 3 characters (such as `MyO`).
+- **How found:** Hex-dumping `build/serial_retry_test.log` (`xxd`) and reviewing `tests/boot/exp03.sh` against the byte-exact matching style of `tests/boot/smoke.sh`.
+- **How fixed:** Deleted the separate test variant, renamed the test to `retry_fail` with golden file `tests/boot/golden/retry_fail.txt` containing exact bytes (3 `.` dots and `Disk err: 0x20\r\n`), and changed `tests/boot/exp03.sh` to verify serial output exclusively via `cmp -s`.
+
+### (d) Binary patching replaced by the `BIOS_INT13` source macro
+- **Symptom:** `scripts/force_disk_error.py` scanned the compiled 512-byte binary for raw `cd 13` byte pairs and patched them post-build to `stc; nop`, risking accidental corruption of data bytes and decoupling the test binary from source compilation.
+- **Root cause:** No source-level test hook existed for `INT 13h` disk calls in `boot/boot.S`.
+- **How found:** Build/test review of `Makefile` and `scripts/force_disk_error.py`.
+- **How fixed:** Defined `BIOS_INT13` in `boot/boot.inc` (`int $0x13` normally; `movb $0x20, %ah; stc` under `#ifdef TEST_FORCE_DISK_ERROR`), replaced all four `int $INT_DISK` instructions in `boot/boot.S` with `BIOS_INT13`, deleted `scripts/force_disk_error.py`, and built `boot_retry.bin` directly from `boot/boot.S` with `-DTEST_BUILD -DTEST_FORCE_DISK_ERROR`.
+
+---
+
+## 13. Conditional Compilation Blocks (`TEST_BUILD` / `TEST_FORCE_DISK_ERROR`)
+
+Every conditional compilation block in `boot/` exists solely for headless automated verification and is compiled out of the production image (`build/myos.img`):
+
+| File | Guard | Behaviour & Why It Exists |
+|------|-------|---------------------------|
+| `boot/boot.inc` | `#ifdef TEST_FORCE_DISK_ERROR` | Expands `BIOS_INT13` to `movb $0x20, %ah; stc` instead of `int $0x13`, giving a deterministic BIOS disk error (`0x20`) across all `INT 13h` calls in `retry_fail` without binary patching. |
+| `boot/boot.S` | `#ifdef TEST_BUILD` (in `try_read`) | Prints `'.'` to COM1 before each read attempt so `retry_fail` (and `hdd_boot`/`floppy_boot`) can verify exact attempt counts via golden serial logs. |
+| `boot/boot.S` | `#ifdef TEST_BUILD` (in `halt_failure`) | Writes `DEBUG_EXIT_FAILURE` (`0x11`) to `DEBUG_EXIT_PORT` (`0xF4`) on error so QEMU exits immediately with status `35` instead of halting until timeout. |
+| `boot/stage2_stub.S` | `#ifdef BAD_MAGIC` | Emits `0x0000` instead of `STAGE2_MAGIC` (`0x594D`) so `bad_magic` tests Stage 1's stage-2 magic verification. |
+| `boot/stage2_stub.S` | `#ifdef TEST_BUILD` (before `halt_loop`) | Writes `DEBUG_EXIT_SUCCESS` (`0x10`) to `DEBUG_EXIT_PORT` (`0xF4`) so QEMU exits immediately with status `33` (`PASS`). |
+
+---
+
+## 14. 15 Likely Viva Questions with Model Answers
 
 ### Q1: Why does the BIOS load the boot sector at 0x7C00?
 **A:** Historical convention from the original IBM PC (1981). The BIOS reserves 0x00000–0x004FF for IVT and BDA, 0x00500–0x7BFF for stack/buffers, and loads the 512-byte boot sector at 0x7C00, leaving room for the stack to grow down from there.
@@ -370,9 +423,24 @@ ljmp $0x0000, $0x7E02        ; Stage 2 code after 2-byte magic
 ### Q10: How does the isa-debug-exit device work in QEMU for testing?
 **A:** Writing a byte to I/O port 0xF4 (or configured port) causes QEMU to exit with status `(value << 1) | 1`. We write 0x10 for PASS (exit 33) and 0x11 for FAIL (exit 35). This lets automated tests detect success/failure without parsing output.
 
+### Q11: Why did GDB display 32-bit instructions at `0x7C00` even after `set architecture i8086`, and how did you fix it?
+**A:** QEMU's gdbstub sends an XML target description (`target.xml`) declaring `<architecture>i386</architecture>`, which overrides `set architecture i8086` in GDB's disassembler. We fixed it in `scripts/gdb-init` with `set osabi none` and `set tdesc filename scripts/gdb-target-i8086.xml` (an `i8086`-tagged copy of QEMU's 344-byte register layout).
+
+### Q12: Why must automated tests reject QEMU exit codes `124` and `137` instead of masking them?
+**A:** `timeout` returns `124` on `SIGTERM` and `137` on `SIGKILL`. If a bootloader hangs in `hlt` or an infinite retry loop, `timeout` triggers; masking it or accepting `124`/`137` would turn a hang into a false pass. `tests/boot/exp03.sh` only accepts exact `33` (`PASS`) or `35` (`FAIL`).
+
+### Q13: Why did we replace `grep` substring checks with byte-exact `cmp -s` against golden files?
+**A:** Unanchored regex `grep -q "..."` matched any 3 characters (such as `MyO`) and masked the bug where only 2 dots (`..`) were printed instead of 3 (`...`). Comparing the full COM1 output byte-for-byte with `cmp -s` guarantees every banner, drive number, retry dot, CR/LF, and error code matches exactly.
+
+### Q14: Why is the `#ifdef TEST_FORCE_DISK_ERROR` (`BIOS_INT13`) source hook safer than patching `cd 13` in the binary?
+**A:** Scanning raw binary bytes for `0xCD 0x13` can accidentally corrupt string/data bytes or instructions whose immediate happens to contain `cd 13`, and it tests a hand-mutated image rather than assembled source. Defining `BIOS_INT13` in `boot/boot.inc` lets the assembler compile the exact `boot/boot.S` retry logic cleanly with a deterministic `0x20` error.
+
+### Q15: How do you verify on disk that the production boot sector is valid and contains no test hooks?
+**A:** `scripts/check-boot-sector.sh` checks exact 512-byte size and `0x55 0xAA` signature at bytes 510–511. Running `objdump -D -b binary -mi8086 build/boot.bin` confirms all four `int $0x13` instructions are present and no `$0xf4` `isa-debug-exit` port write exists in the production binary.
+
 ---
 
-## 13. Byte Budget Summary
+## 15. Byte Budget Summary
 
 | Component | Approx. Bytes |
 |-----------|---------------|
@@ -401,7 +469,7 @@ ljmp $0x0000, $0x7E02        ; Stage 2 code after 2-byte magic
 
 ---
 
-## 14. What This Does Not Do (Experiment 4+ Scope)
+## 16. What This Does Not Do (Experiment 4+ Scope)
 
 - ❌ Enable A20 line
 - ❌ Load GDT / enter protected mode
@@ -414,3 +482,4 @@ All of the above are **Experiment 4 and beyond**. This bootloader is a minimal, 
 ---
 
 *End of Experiment 3 teaching document.*
+
