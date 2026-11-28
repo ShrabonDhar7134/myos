@@ -373,3 +373,84 @@ Experiment 3 requires a minimal 16-bit real-mode bootloader that loads a stage 2
 - boot/boot.S
 - boot/stage2_stub.S
 - docs/EXP03-BOOTLOADER.md
+
+---
+
+## ADR-009: Kernel Loading Requires INT 13h Extensions (Hard Disk)
+
+## Status
+Accepted
+
+## Context
+Experiment 4b loads a multi-sector kernel image (up to 256 KiB / 512 sectors) starting at LBA 17 into a real-mode bounce buffer at `0x10000`. Legacy CHS (`INT 13h AH=0x02`) is constrained by track boundaries (18 sectors/track on 1.44 MiB floppies) and cylinder/head geometry math.
+
+## Decision
+- Stage 2 requires `INT 13h` extensions (`AH=0x41` check + `AH=0x42` Extended Read) to load the kernel from LBA 17 on a hard disk.
+- If `INT 13h` extensions are unavailable (e.g., floppy drive `0x00`), Stage 2 prints `"No INT13 ext\r\n"` and halts (exiting with status `35` in `TEST_BUILD`).
+- Floppy boot of Stage 1 and Stage 2 alone (proving Stage 1's 16-sector CHS fallback) remains supported and tested via `exp04_floppy` (`TEST_STOP_AFTER_PM`).
+
+## Consequences
+### Positive
+- Simple, reliable LBA sector chunking (`<= 64` sectors per call) independent of disk geometry.
+- Clear, fail-fast error message instead of silent CHS wrap failures.
+
+### Negative
+- Kernel boot requires an LBA-capable BIOS/hard disk image.
+
+## References
+- boot/stage2.S
+- docs/BOOT-PROTOCOL.md
+
+---
+
+## ADR-010: Kernel Linked at Physical 0x100000 (Flat)
+
+## Status
+Accepted
+
+## Context
+Paging is not enabled until Experiment 13. The kernel needs a deterministic load and link address in extended memory above the 1 MiB BIOS/VGA hole.
+
+## Decision
+- Link and load the kernel at physical `0x00100000` (1 MiB) with flat 4 GiB segments (`CS=0x08`, `DS=0x10`).
+- Higher-half virtual linking (`0xC0100000`) is deferred until Experiment 13 (paging).
+
+## Consequences
+### Positive
+- Physical and virtual addresses match 1:1 before paging, simplifying early debugging and linker setup.
+- Clears conventional memory (`< 1 MiB`), EBDA, and VGA/BIOS ROM regions completely.
+
+### Negative
+- Relocating to `0xC0100000` later requires updating `kernel/linker.ld` and early boot page tables in Exp 13.
+
+## References
+- kernel/linker.ld
+- docs/ARCHITECTURE.md
+
+---
+
+## ADR-011: Dual Kernel Artifacts (ELF for Debugging + Flat Binary for Loading)
+
+## Status
+Accepted
+
+## Context
+Stage 2 copies raw sectors from LBA 17 directly to `0x100000` and jumps to `0x100000` without an ELF parser, whereas GDB and `objdump`/`nm` require DWARF debug info and symbol tables.
+
+## Decision
+- Link `build/kernel.elf` (`ld -m elf_i386 -T kernel/linker.ld`) for GDB symbol loading (`file build/kernel.elf`), `nm`, `size`, and `objdump`.
+- Strip `build/kernel.elf` into `build/kernel.bin` via `objcopy -O binary` for writing at LBA 17 and loading into memory at `0x100000`.
+
+## Consequences
+### Positive
+- Zero ELF-parsing complexity in 16-bit/early-32-bit Stage 2.
+- Full source-level and symbol-level GDB debugging via `build/kernel.elf`.
+
+### Negative
+- `.bss` is not stored in `kernel.bin` on disk, so `_kentry` must explicitly zero `[__bss_start, __bss_end)` before entering C code.
+
+## References
+- Makefile
+- kernel/linker.ld
+- kernel/arch/x86/entry.S
+
