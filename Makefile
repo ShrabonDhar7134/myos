@@ -417,12 +417,41 @@ gdb:
 	$(GDB) -x $(SCRIPTS_DIR)/gdb-init
 
 # ============================================================
+# Host Unit Tests (ASan + UBSan)
+# ============================================================
+HOST_CC     ?= gcc
+HOST_CFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -Wall -Wextra -Werror -I$(KERNEL_DIR) -I$(KERNEL_DIR)/include -Iinclude
+UNIT_DIR    := $(TESTS_DIR)/unit
+UNIT_BUILD  := $(BUILD_DIR)/unit
+UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)/test_ksafe
+
+$(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_string: $(UNIT_DIR)/test_string.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_ksafe: $(UNIT_DIR)/test_ksafe.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+.PHONY: unit
+unit: $(UNIT_BINS)
+	@echo "=== Running host unit tests (ASan + UBSan) ==="
+	@$(UNIT_BUILD)/test_printf
+	@$(UNIT_BUILD)/test_string
+	@$(UNIT_BUILD)/test_ksafe
+
+# ============================================================
 # Test targets
 # ============================================================
 
-# Run smoke test (headless, checks serial log and exit code)
+# Run all tests (unit + smoke + exp03 + exp04)
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="

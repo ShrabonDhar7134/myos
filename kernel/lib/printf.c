@@ -59,8 +59,8 @@ static void fmt_emit_str(struct fmt_state *st, const char *s,
     }
 }
 
-static size_t fmt_u32_digits(uint32_t val, uint32_t base, bool upper,
-                             char out[NUM_TMP_BUF_SIZE])
+static size_t fmt_uint_digits(uintptr_t val, uintptr_t base, bool upper,
+                              char out[NUM_TMP_BUF_SIZE])
 {
     const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     size_t idx = 0U;
@@ -76,12 +76,12 @@ static size_t fmt_u32_digits(uint32_t val, uint32_t base, bool upper,
     return idx;
 }
 
-static void fmt_emit_number(struct fmt_state *st, uint32_t mag, bool negative,
-                            uint32_t base, bool upper, const char *prefix,
+static void fmt_emit_number(struct fmt_state *st, uintptr_t mag, bool negative,
+                            uintptr_t base, bool upper, const char *prefix,
                             const struct fmt_opts *opts)
 {
     char digits[NUM_TMP_BUF_SIZE];
-    const size_t dlen = fmt_u32_digits(mag, base, upper, digits);
+    const size_t dlen = fmt_uint_digits(mag, base, upper, digits);
     const size_t plen = (prefix != NULL) ? kstrlen(prefix) : 0U;
     const size_t sign_len = negative ? 1U : 0U;
     const size_t content_len = sign_len + plen + dlen;
@@ -157,7 +157,7 @@ static void fmt_handle_spec(struct fmt_state *st, char spec,
         fmt_emit_number(st, va_arg(*ap, unsigned int), false, 16U, true, NULL, opts);
     } else if (spec == 'p') {
         const uintptr_t ptr = (uintptr_t)va_arg(*ap, const void *);
-        fmt_emit_number(st, (uint32_t)ptr, false, 16U, false, "0x", opts);
+        fmt_emit_number(st, ptr, false, 16U, false, "0x", opts);
     } else if (spec == '%') {
         fmt_emit_char(st, '%');
     } else {
