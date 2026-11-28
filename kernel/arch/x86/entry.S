@@ -113,4 +113,3 @@ kernel_stack_bottom:
 kernel_stack_top:
 
 .section .note.GNU-stack,"",@progbits
-

@@ -453,4 +453,3 @@ Stage 2 copies raw sectors from LBA 17 directly to `0x100000` and jumps to `0x10
 - Makefile
 - kernel/linker.ld
 - kernel/arch/x86/entry.S
-
