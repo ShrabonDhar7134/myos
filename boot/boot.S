@@ -11,8 +11,9 @@
  *   6. Clear screen (INT 10h AH=0x00 AL=0x03)
  *   7. Print banner + boot drive
  *   8. Load stage 2 from LBA 1 to 0x0000:0x7E00
- *      - Try INT 13h extensions (AH=0x42) first
- *      - Fall back to CHS (AH=0x02) if not supported
+ *      - Check INT 13h extensions ONCE at startup
+ *      - If supported, use AH=0x42 (LBA) for all retries
+ *      - If not supported, use CHS (AH=0x02) for all retries
  *      - Retry up to 3 times with disk reset between attempts
  *   9. Verify stage 2 magic (0x594D = 'M','Y')
  *  10. Jump to stage 2 at 0x0000:0x7E02, pass boot drive in DL
@@ -33,7 +34,7 @@
 /* ============================================================
  * ENTRY POINT: BIOS loads us at physical 0x7C00
  * Some BIOSes enter as 0x07C0:0x0000, others as 0x0000:0x7C00
- * Normalize with far jump to 0x0000:start
+ * Normalize with far jump to 0x0000:start_real
  * ============================================================ */
 _start:
     cli                         /* Disable interrupts while setting up segments */
@@ -88,33 +89,54 @@ start_real:
     call puts
 
     /* --------------------------------------------------------
-     * LOAD STAGE 2 FROM LBA 1 (sector after boot sector)
-     * Destination: 0x0000:0x7E00
-     * Try INT 13h extensions (LBA) first, fall back to CHS.
-     * Retry up to 3 times with disk reset between attempts.
+     * CHECK INT 13h EXTENSIONS SUPPORT ONCE AT STARTUP
+     * AH=0x41, BX=0x55AA, DL=boot_drive
+     * On success: CF=0, BX=0xAA55, use LBA (AH=0x42)
+     * On failure: CF=1, use CHS (AH=0x02)
+     * Result stored in use_lba (1 byte)
      * -------------------------------------------------------- */
-    movb $MAX_RETRIES, %cl          /* Retry counter */
-
-try_read:
-    /* Check for INT 13h extensions support (AH=0x41, BX=0x55AA) */
     movw $0x55AA, %bx
     movb $INT_DISK_EXT, %ah
     movb boot_drive, %dl
     int $INT_DISK
-    jc try_chs                     /* CF=1: extensions not supported */
+    jc use_chs
+    /* Extensions supported */
+    movb $1, use_lba
+    jmp retry_init
 
-    /* Extensions supported: use AH=0x42 (Extended Read) with DAP */
-    call read_lba
-    jnc verify_stage2              /* CF=0: success */
+use_chs:
+    /* Extensions not supported */
+    movb $0, use_lba
 
-try_chs:
-    /* Fall back to CHS: LBA 1 = cylinder 0, sector 2, head 0 */
-    /* AH=0x02, AL=1 sector, CH=0, CL=2, DH=0, DL=boot_drive */
+retry_init:
+    /* Initialize retry counter in memory (not in register!) */
+    movb $MAX_RETRIES, retry_left
+
+try_read:
+#ifdef TEST_BUILD
+    /* Print one dot per read attempt */
+    pushw %ax
+    movb $'.', %al
+    call com1_putc
+    popw %ax
+#endif
+
+    /* Choose read path based on use_lba */
+    cmpb $1, use_lba
+    je try_read_lba
+
+try_read_chs:
     call read_chs
     jnc verify_stage2
+    jmp read_failed_retry
 
-    /* Read failed: reset disk and retry */
-    decb %cl
+try_read_lba:
+    call read_lba
+    jnc verify_stage2
+
+read_failed_retry:
+    /* Disk read failed: reset disk and retry */
+    decb retry_left
     jz read_failed                 /* No retries left */
 
     /* Reset disk controller (AH=0x00) */
@@ -218,6 +240,10 @@ com1_init:
 /* ============================================================
  * PUTS: Print null-terminated string at DS:SI
  * Output to BOTH screen (INT 10h AH=0x0E) and COM1 serial
+ * Register contract:
+ *   Input:  DS:SI = pointer to null-terminated string
+ *   Output: none
+ *   Clobbers: AX, BX, SI (all saved/restored)
  * ============================================================ */
 puts:
     pushw %ax
@@ -229,7 +255,7 @@ puts_loop:
     jz puts_done
     /* Save character for serial output */
     pushw %ax
-    /* Screen: INT 10h AH=0x0E, BH=0, BL=0x07 */
+    /* Screen: INT 10h AH=0x0E, BH=page, BL=color */
     movb $VIDEO_TELETYPE, %ah
     movb $0x00, %bh
     movb $0x07, %bl
@@ -246,6 +272,10 @@ puts_done:
 
 /* ============================================================
  * COM1_PUTC: Write AL to COM1 (polling THRE)
+ * Register contract:
+ *   Input:  AL = character to write
+ *   Output: none
+ *   Clobbers: AX, DX (saved/restored)
  * ============================================================ */
 com1_putc:
     pushw %dx
@@ -263,6 +293,10 @@ com1_wait:
 
 /* ============================================================
  * PUT_HEX8: Print AL as two hex digits
+ * Register contract:
+ *   Input:  AL = byte to print
+ *   Output: none
+ *   Clobbers: AX, BX (saved/restored)
  * ============================================================ */
 put_hex8:
     pushw %ax
@@ -301,8 +335,10 @@ put_char:
 /* ============================================================
  * READ_LBA: Read 1 sector from LBA 1 using INT 13h AH=0x42
  * Uses Disk Address Packet (DAP) at dap_buffer
- * Input: DL = boot drive
- * Output: CF=0 on success, CF=1 on error (AH=error code)
+ * Register contract:
+ *   Input:  DL = boot drive
+ *   Output: CF=0 on success, CF=1 on error (AH=error code)
+ *   Clobbers: AX, SI, DI, flags
  * ============================================================ */
 read_lba:
     /* Build DAP at dap_buffer */
@@ -325,8 +361,10 @@ read_lba:
 /* ============================================================
  * READ_CHS: Read 1 sector using CHS (INT 13h AH=0x02)
  * LBA 1 -> Cylinder 0, Sector 2, Head 0
- * Input: DL = boot drive
- * Output: CF=0 on success, CF=1 on error (AH=error code)
+ * Register contract:
+ *   Input:  DL = boot drive
+ *   Output: CF=0 on success, CF=1 on error (AH=error code)
+ *   Clobbers: AX, BX, ES, flags
  * ============================================================ */
 read_chs:
     movb $INT_DISK_READ_CHS, %ah    /* AH=0x02 Read sectors */
@@ -346,6 +384,8 @@ read_chs:
  * ============================================================ */
 
 boot_drive: .byte 0
+use_lba:    .byte 0          /* 1 = use LBA (AH=0x42), 0 = use CHS (AH=0x02) */
+retry_left: .byte 0          /* Retry counter (memory, not register!) */
 
 .align 2
 dap_buffer: .zero DAP_SIZE

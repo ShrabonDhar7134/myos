@@ -18,13 +18,15 @@ sudo apt update && sudo apt install -y \
 
 ### Build & Run
 ```bash
-make image      # Create build/os.img
-make run        # QEMU with serial output to terminal
-make debug      # QEMU paused, attach with: gdb -x scripts/gdb-init
-make gdb        # Run gdb from repo root with scripts/gdb-init
-make test       # Headless smoke test (prints PASS/FAIL)
-make lint       # Static analysis on C sources
-make clean      # Remove build/
+make exp03-image  # Create build/myos.img (Experiment 3 production)
+make run          # QEMU with serial output to terminal (Exp 3 production)
+make run-smoke    # QEMU with serial output to terminal (smoke test image)
+make run-headless # QEMU headless with serial log + debug exit (Exp 3)
+make debug        # QEMU paused, attach with: gdb -x scripts/gdb-init
+make gdb          # Run gdb from repo root with scripts/gdb-init
+make test         # Headless tests (smoke + exp03, prints PASS/FAIL)
+make lint         # Static analysis on C sources
+make clean        # Remove build/
 ```
 
 ### Smoke Test
@@ -34,9 +36,16 @@ make test
 # Output: PASS
 ```
 
+### Experiment 3 Bootloader
+The Experiment 3 bootloader loads stage 2 from disk (LBA 1) with retry logic:
+```bash
+make exp03-image  # Creates build/myos.img
+make run          # Boots the Exp 3 image in QEMU
+```
+
 ## Project Structure
 ```
-boot/           # Boot sector (smoke.S), stage-2 loader (future)
+boot/           # Boot sector (smoke.S, boot.S, boot_baddrive.S), stage-2 loader (stage2_stub.S)
 kernel/         # Kernel subsystems (core, mm, proc, ipc, sync, fs, drivers, syscall)
 kernel/arch/    # Architecture-specific code (x86, arm64)
 kernel/include/ # Kernel-private headers
@@ -45,8 +54,8 @@ user/           # Userland (libmyos, init, shell, bridge, tools)
 user/include/   # Userland headers
 host-tools/     # Build-time tools (future)
 tests/          # Test suites (boot/, attacks/)
-scripts/        # Helper scripts (check-env.sh, gdb-init)
-docs/           # Architecture, threat model, decisions, roadmap, syscalls
+scripts/        # Helper scripts (check-env.sh, gdb-init, force_disk_error.py, check-boot-sector.sh, check-eof-newline.sh)
+docs/           # Architecture, threat model, decisions, roadmap, syscalls, EXP03-BOOTLOADER.md
 build/          # Build output (gitignored)
 ```
 

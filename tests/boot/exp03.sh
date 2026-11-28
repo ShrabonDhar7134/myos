@@ -1,18 +1,12 @@
 #!/bin/bash
 # MyOS Experiment 3 Bootloader Tests
 # Runs QEMU headless with TEST_BUILD images, checks serial output and exit status
-#
-# Test cases:
-# 1. Hard disk boot (-drive format=raw,if=ide): expects drive 0x80, stage 2 loads OK
-# 2. Floppy boot (-fda): expects drive 0x00, stage 2 loads OK (CHS fallback)
-# 3. Missing stage 2: expects "Bad stage 2 magic" and exit 35
-# 4. Bad magic stage 2: expects "Bad stage 2 magic" and exit 35
-# 5. Forced disk error retry test (patches INT 13h to force errors): 
-#    expects disk error, exactly 3 retry dots, and exit 35
+# Golden files in tests/boot/golden/ contain exact expected serial output (with \r\n)
 
 set -euo pipefail
 
 BUILD_DIR="${BUILD_DIR:-build}"
+GOLDEN_DIR="${GOLDEN_DIR:-tests/boot/golden}"
 QEMU="${QEMU:-qemu-system-i386}"
 DEBUG_EXIT_PORT="${DEBUG_EXIT_PORT:-0xf4}"
 TIMEOUT=15
@@ -41,12 +35,18 @@ run_test() {
     local expected_exit="$3"
     local expect_drive="$4"
     local drive_type="${5:-hdd}"  # hdd or fda
-    local expect_strings=("${@:6}")
+    local golden_file="${GOLDEN_DIR}/${test_name}.txt"
 
     echo -n "Test: $test_name ... "
 
     if [ ! -f "$image" ]; then
         echo -e "${RED}FAIL${NC} (image not found: $image)"
+        failed=$((failed + 1))
+        return
+    fi
+
+    if [ ! -f "$golden_file" ]; then
+        echo -e "${RED}FAIL${NC} (golden file not found: $golden_file)"
         failed=$((failed + 1))
         return
     fi
@@ -93,37 +93,32 @@ run_test() {
         return
     fi
 
-    # Check expected strings in serial output
-    local serial_content=$(cat "$serial_log")
-    local all_ok=true
-    for expected in "${expect_strings[@]}"; do
-        if ! echo "$serial_content" | grep -q "$expected"; then
-            echo -e "${RED}FAIL${NC} (missing expected string: '$expected')"
-            echo "  Serial output:"
-            echo "$serial_content" | sed 's/^/  /'
-            all_ok=false
-            break
-        fi
-    done
-
-    if [ "$all_ok" = true ]; then
-        # Verify boot drive if specified
-        if [ -n "$expect_drive" ]; then
-            if ! echo "$serial_content" | grep -q "Boot drv: 0x$expect_drive"; then
-                echo -e "${RED}FAIL${NC} (boot drive mismatch, expected 0x$expect_drive)"
-                echo "  Serial output:"
-                echo "$serial_content" | sed 's/^/  /'
-                all_ok=false
-            fi
-        fi
-    fi
-
-    if [ "$all_ok" = true ]; then
-        echo -e "${GREEN}PASS${NC}"
-        passed=$((passed + 1))
-    else
+    # Check serial log matches golden file exactly (byte-exact)
+    if ! cmp -s "$serial_log" "$golden_file"; then
+        echo -e "${RED}FAIL${NC} (serial output mismatch)"
+        echo "  Expected (golden):"
+        xxd "$golden_file" | sed 's/^/    /'
+        echo "  Actual:"
+        xxd "$serial_log" | sed 's/^/    /'
+        echo "  Diff:"
+        diff -u <(xxd "$golden_file") <(xxd "$serial_log") | sed 's/^/    /' || true
         failed=$((failed + 1))
+        return
     fi
+
+    # Verify boot drive if specified
+    if [ -n "$expect_drive" ]; then
+        if ! grep -Fq "Boot drv: 0x$expect_drive" "$serial_log"; then
+            echo -e "${RED}FAIL${NC} (boot drive mismatch, expected 0x$expect_drive)"
+            echo "  Serial output:"
+            cat "$serial_log" | sed 's/^/  /'
+            failed=$((failed + 1))
+            return
+        fi
+    fi
+
+    echo -e "${GREEN}PASS${NC}"
+    passed=$((passed + 1))
 }
 
 echo "=== MyOS Experiment 3 Bootloader Tests ==="
@@ -134,57 +129,41 @@ run_test "hdd_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
     "80" \
-    "hdd" \
-    "MyOS v0.1" \
-    "Boot drv: 0x80" \
-    "Stage2 OK" \
-    "Stage 2 reached (16-bit)" \
-    "Boot drive (from stage 1): 0x80"
+    "hdd"
 
 # Test 2: Floppy boot (drive 0x00 - BIOS standard for floppy A:)
 run_test "floppy_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
     "00" \
-    "fda" \
-    "MyOS v0.1" \
-    "Boot drv: 0x00" \
-    "Stage2 OK" \
-    "Stage 2 reached (16-bit)" \
-    "Boot drive (from stage 1): 0x00"
+    "fda"
 
 # Test 3: Missing stage 2 (zeros after stage 1)
 run_test "missing_stage2" \
     "$BUILD_DIR/myos_nostage2.img" \
     "$FAIL_EXIT" \
     "" \
-    "hdd" \
-    "MyOS v0.1" \
-    "Bad stage2 magic"
+    "hdd"
 
 # Test 4: Bad magic in stage 2
 run_test "bad_magic" \
     "$BUILD_DIR/myos_badmagic.img" \
     "$FAIL_EXIT" \
     "" \
-    "hdd" \
-    "MyOS v0.1" \
-    "Bad stage2 magic"
+    "hdd"
 
 # Test 5: Forced disk error retry test (patches INT 13h to force errors)
 # Verifies exactly 3 retry dots are printed before disk error
-# Uses drive 0x81 (non-existent second HDD) to force BIOS read error
+# Uses drive 0x80 (first HDD) with forced error to trigger retry logic
 run_test "retry_test" \
     "$BUILD_DIR/myos_retry.img" \
     "$FAIL_EXIT" \
-    "81" \
+    "80" \
     "hdd" \
     "MyOS v0.1" \
-    "Boot drv: 0x81" \
+    "Boot drv: 0x80" \
     "Disk err: 0x" \
     "..."
-
-echo
 
 echo
 echo "=== Summary ==="

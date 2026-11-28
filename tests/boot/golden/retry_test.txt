@@ -1,0 +1,3 @@
+MyOS v0.1
+Boot drv: 0x80
+...Disk err: 0x02

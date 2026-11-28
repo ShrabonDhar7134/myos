@@ -35,7 +35,8 @@ CFLAGS   := -m32 -std=c11 -ffreestanding -nostdlib -fno-pic -fno-pie \
 ASFLAGS  := --32
 
 # Linker flags: -no-pie to disable PIE (Ubuntu default enables PIE)
-LDFLAGS  := -m elf_i386 -nostdlib -no-pie
+# --fatal-warnings to treat linker warnings as errors
+LDFLAGS  := -m elf_i386 -nostdlib -no-pie --fatal-warnings
 
 # Directories
 BUILD_DIR  := build
@@ -79,28 +80,30 @@ EXP03_TEST_IMAGE       := $(BUILD_DIR)/myos_test.img
 EXP03_NOSTAGE2_IMAGE   := $(BUILD_DIR)/myos_nostage2.img
 EXP03_BADMAGIC_IMAGE   := $(BUILD_DIR)/myos_badmagic.img
 EXP03_TRUNCATED_IMAGE  := $(BUILD_DIR)/myos_truncated.img
+EXP03_RETRY_IMAGE      := $(BUILD_DIR)/myos_retry.img
 
 # Default target
 .PHONY: all
 all: image
 
-# Ensure build directory exists
+# Ensure build directory exists and initialize build log
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
+	@echo "Build started at $$(date)" > $(BUILD_DIR)/build.log
 
 # Build helper: compile .S -> .o -> binary with ld --oformat binary
 # Assemble through C preprocessor to inject DEBUG_EXIT_PORT
 # Verify: exactly 512 bytes AND bytes 510-511 == 0x55 0xAA
 define BUILD_BOOT_SECTOR
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 endef
 
 # Build helper for stage 2 (linked at 0x7E00, no boot signature check)
 define BUILD_STAGE2
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
 endef
 
@@ -156,7 +159,7 @@ $(EXP03_TEST_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
 	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 	dd if=$(BUILD_DIR)/stage2_test.bin of=$@ seek=1 conv=notrunc status=none
@@ -173,7 +176,7 @@ $(EXP03_BADMAGIC_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
 	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 	dd if=$(BUILD_DIR)/stage2_bad.bin of=$@ seek=1 conv=notrunc status=none
@@ -185,61 +188,35 @@ $(EXP03_TRUNCATED_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=1 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
-# Test: Invalid drive read error (uses drive 0xFF to trigger real BIOS error)
-EXP03_BADDRIMAGE_IMAGE := $(BUILD_DIR)/myos_baddrive.img
-EXP03_BADDRIMAGE_STAGE1_SRC := $(BOOT_DIR)/boot_baddrive.S
-EXP03_BADDRIMAGE_STAGE1_BIN := $(BUILD_DIR)/boot_baddrive.bin
-EXP03_BADDRIMAGE_STAGE2_BIN := $(BUILD_DIR)/stage2_baddrive.bin
+# Retry test image (forced disk error, 10 sectors with stage 2 at LBA 1)
+EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
+EXP03_RETRY_STAGE2_BIN := $(BUILD_DIR)/stage2_retry.bin
 
-$(EXP03_BADDRIMAGE_STAGE1_BIN): $(EXP03_BADDRIMAGE_STAGE1_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_baddrive.o $(EXP03_BADDRIMAGE_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_baddrive.o
+$(EXP03_RETRY_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_retry.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_retry.unpatched.bin $(BUILD_DIR)/boot_retry.o
+	$(SCRIPTS_DIR)/force_disk_error.py $(BUILD_DIR)/boot_retry.unpatched.bin $@
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
-$(EXP03_BADDRIMAGE_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_baddrive.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $@ $(BUILD_DIR)/stage2_baddrive.o
+$(EXP03_RETRY_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_retry.o $(EXP03_STAGE2_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_retry.bin $(BUILD_DIR)/stage2_retry.o
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
 
-# Test: Forced disk error retry test (patches INT 13h to force errors)
 EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
-EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
 
-$(EXP03_BADDRIMAGE_IMAGE): $(EXP03_BADDRIMAGE_STAGE1_BIN) $(EXP03_BADDRIMAGE_STAGE2_BIN) | $(BUILD_DIR)
-	dd if=/dev/zero of=$@ bs=512 count=10 status=none
-	dd if=$(EXP03_BADDRIMAGE_STAGE1_BIN) of=$@ conv=notrunc status=none
-	dd if=$(EXP03_BADDRIMAGE_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
-
-# Test: Forced disk error retry test (patches INT 13h to force errors)
-EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
-EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
-
-$(EXP03_RETRY_STAGE1_BIN): $(EXP03_BADDRIMAGE_STAGE1_BIN) | $(BUILD_DIR)
-	$(SCRIPTS_DIR)/force_disk_error.py $(EXP03_BADDRIMAGE_STAGE1_BIN) $@
-
-$(EXP03_RETRY_IMAGE): $(EXP03_RETRY_STAGE1_BIN) $(EXP03_BADDRIMAGE_STAGE2_BIN) | $(BUILD_DIR)
+$(EXP03_RETRY_IMAGE): $(EXP03_RETRY_STAGE1_BIN) $(EXP03_RETRY_STAGE2_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=10 status=none
 	dd if=$(EXP03_RETRY_STAGE1_BIN) of=$@ conv=notrunc status=none
-	dd if=$(EXP03_BADDRIMAGE_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(EXP03_RETRY_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # ============================================================
 # Run targets
 # ============================================================
 
-# Run QEMU with serial stdio and logging (uses smoke image by default)
+# Run QEMU with serial stdio (Exp 3 production image)
 .PHONY: run
-run: $(IMAGE)
-	$(QEMU) \
-		-drive format=raw,file=$(IMAGE) \
-		-serial stdio \
-		-no-reboot \
-		-no-shutdown \
-		-d int,cpu_reset \
-		-D $(QEMU_LOG)
-
-# Run Experiment 3 production image
-.PHONY: exp03-run
-exp03-run: $(EXP03_IMAGE)
+run: $(EXP03_IMAGE)
 	$(QEMU) \
 		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
@@ -248,11 +225,22 @@ exp03-run: $(EXP03_IMAGE)
 		-d int,cpu_reset \
 		-D $(QEMU_LOG)
 
-# Run QEMU headless with serial log and debug exit
-.PHONY: run-headless
-run-headless: $(IMAGE)
+# Run smoke test (headless, with debug exit)
+.PHONY: run-smoke
+run-smoke: $(IMAGE)
 	$(QEMU) \
 		-drive format=raw,file=$(IMAGE) \
+		-serial stdio \
+		-no-reboot \
+		-no-shutdown \
+		-d int,cpu_reset \
+		-D $(QEMU_LOG)
+
+# Run QEMU headless with serial log and debug exit
+.PHONY: run-headless
+run-headless: $(EXP03_IMAGE)
+	$(QEMU) \
+		-drive format=raw,file=$(EXP03_IMAGE) \
 		-display none \
 		-serial file:$(SERIAL_LOG) \
 		-device isa-debug-exit,iobase=$(DEBUG_EXIT_PORT),iosize=0x01 \
@@ -282,7 +270,7 @@ gdb:
 
 # Run smoke test (headless, checks serial log and exit code)
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_BADDRIMAGE_IMAGE) $(EXP03_RETRY_IMAGE)
+test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -290,6 +278,12 @@ test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE_FAIL) 35
 	@echo "=== Running exp03 tests ==="
 	@bash $(TESTS_DIR)/boot/exp03.sh
+	@# Check for warnings in the build log
+	@if grep -qi "warning" $(BUILD_DIR)/build.log 2>/dev/null; then \
+		echo "ERROR: Build produced warnings"; \
+		grep -i "warning" $(BUILD_DIR)/build.log; \
+		exit 1; \
+	fi
 
 # Lint C sources (fails on warnings when sources exist)
 .PHONY: lint
@@ -320,13 +314,13 @@ clean:
 .PHONY: help
 help:
 	@echo "MyOS Build Targets:"
-	@echo "  make all          - Build everything (default: image)"
+	@echo "  make all          - Build everything (default: exp03-image)"
 	@echo "  make image        - Create build/os.img (smoke test)"
 	@echo "  make image-fail   - Create build/os_fail.img (negative smoke test)"
 	@echo "  make exp03-image  - Create build/myos.img (exp03 production)"
-	@echo "  make run          - QEMU with serial stdio (smoke image)"
-	@echo "  make exp03-run    - QEMU with serial stdio (exp03 production)"
-	@echo "  make run-headless - QEMU headless with serial log + debug exit"
+	@echo "  make run          - QEMU with serial stdio (exp03 production)"
+	@echo "  make run-smoke    - QEMU with serial stdio (smoke image)"
+	@echo "  make run-headless - QEMU headless with serial log + debug exit (exp03)"
 	@echo "  make debug        - QEMU paused for GDB (attach with: gdb -x scripts/gdb-init)"
 	@echo "  make gdb          - Run gdb from repo root with scripts/gdb-init"
 	@echo "  make test         - Run all tests (smoke + exp03)"

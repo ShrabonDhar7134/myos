@@ -42,8 +42,10 @@
 #define DAP_ADDR_OFFSET 4
 #define DAP_LBA_OFFSET 8
 
-/* Debug exit port (QEMU isa-debug-exit) */
-#define DEBUG_EXIT_PORT 0xF4
+/* Debug exit port (QEMU isa-debug-exit) - must be defined by Makefile */
+#ifndef DEBUG_EXIT_PORT
+#error "DEBUG_EXIT_PORT must be defined by the Makefile"
+#endif
 #define DEBUG_EXIT_SUCCESS 0x10
 #define DEBUG_EXIT_FAILURE 0x11
 

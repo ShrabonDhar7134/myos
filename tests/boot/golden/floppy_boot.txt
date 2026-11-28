@@ -1,0 +1,5 @@
+MyOS v0.1
+Boot drv: 0x00
+.Stage2 OK
+Stage 2 reached (16-bit)
+Boot drive (from stage 1): 0x00

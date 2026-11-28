@@ -10,13 +10,15 @@ MyOS is a 32-bit x86 educational-to-professional operating system. Current phase
 
 ### Build/Run/Debug/Test
 ```bash
-make all           # Build everything (currently just smoke test image)
-make image         # Create build/os.img
-make run           # QEMU with serial stdio, -d int,cpu_reset -D build/qemu.log
+make all           # Build everything (default: exp03-image)
+make image         # Create build/os.img (smoke test)
+make exp03-image   # Create build/myos.img (exp03 production)
+make run           # QEMU with serial stdio (exp03 production)
+make run-smoke     # QEMU with serial stdio (smoke image)
 make run-headless  # QEMU -display none -serial file:build/serial.log -device isa-debug-exit
 make debug         # QEMU -s -S (paused), attach with: gdb -x scripts/gdb-init
 make gdb           # Run gdb from repo root with scripts/gdb-init
-make test          # Run tests/boot/smoke.sh (headless, checks serial log, returns PASS/FAIL)
+make test          # Run tests/boot/smoke.sh + tests/boot/exp03.sh (headless, PASS/FAIL)
 make lint          # cppcheck + clang-tidy on C sources (fails on warnings when sources exist)
 make clean         # Remove build/
 ```
