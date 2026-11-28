@@ -118,7 +118,7 @@ endef
 
 # Build helper for real stage 2 (linked at 0x7E00, fail if > STAGE2_MAX_BYTES, pad to STAGE2_MAX_BYTES)
 define BUILD_STAGE2
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) -o $(BUILD_DIR)/$(notdir $(basename $(1))).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BUILD_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) -o $(BUILD_DIR)/$(notdir $(basename $(1))).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(1) $(BUILD_DIR)/$(notdir $(basename $(1))).o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	@sz=$$(stat -c%s $(1)); \
 	if [ $$sz -gt $(STAGE2_MAX_BYTES) ]; then \
@@ -163,7 +163,7 @@ $(EXP03_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(call BUILD_BOOT_SECTOR)
 
 # Build real stage 2 (at 0x7E00, 8 KiB padded, with STAGE2_MAGIC)
-$(STAGE2_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+$(STAGE2_BIN): $(STAGE2_SRC) $(KERNEL_SIZE_INC) | $(BUILD_DIR)
 	$(call BUILD_STAGE2,$@,)
 
 # Build stage 2 stub (for exp03 regression tests)
@@ -253,16 +253,16 @@ $(EXP04_STAGE1_TEST_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
 $(EXP04_STAGE2_TEST_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM)
 
 $(EXP04_STAGE2_A20_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_DISABLE_A20)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_DISABLE_A20)
 
 $(EXP04_STAGE2_E820_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_NO_E820)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_FORCE_NO_E820)
 
 $(EXP04_STAGE2_A20F_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_A20_FAIL)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_FORCE_A20_FAIL)
 
 $(EXP04_TEST_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_TEST_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
