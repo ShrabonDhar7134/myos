@@ -1,0 +1,6 @@
+MyOS v0.1
+Boot drv: 0x80
+.Stage2 OK
+Stage 2 (16-bit)
+Boot drv: 0x80
+E820 failed

@@ -88,6 +88,12 @@ EXP03_BADMAGIC_IMAGE   := $(BUILD_DIR)/myos_badmagic.img
 EXP03_TRUNCATED_IMAGE  := $(BUILD_DIR)/myos_truncated.img
 EXP03_RETRY_IMAGE      := $(BUILD_DIR)/myos_retry.img
 
+# Exp04 test images (with TEST_BUILD + real stage2.S)
+EXP04_TEST_IMAGE       := $(BUILD_DIR)/myos_exp04_test.img
+EXP04_A20_FORCED_IMAGE := $(BUILD_DIR)/myos_exp04_a20_forced.img
+EXP04_NO_E820_IMAGE    := $(BUILD_DIR)/myos_exp04_no_e820.img
+EXP04_A20_FAIL_IMAGE   := $(BUILD_DIR)/myos_exp04_a20_fail.img
+
 # Default target
 .PHONY: all
 all: image
@@ -229,6 +235,52 @@ $(EXP03_RETRY_IMAGE): $(EXP03_RETRY_STAGE1_BIN) $(EXP03_RETRY_STAGE2_BIN) | $(BU
 	dd if=$(EXP03_RETRY_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # ============================================================
+# Experiment 4a: Protected mode test images (real stage2.S)
+# ============================================================
+EXP04_STAGE1_TEST_BIN := $(BUILD_DIR)/boot_exp04_test.bin
+EXP04_STAGE2_TEST_BIN := $(BUILD_DIR)/stage2_exp04_test.bin
+EXP04_STAGE2_A20_BIN  := $(BUILD_DIR)/stage2_exp04_a20.bin
+EXP04_STAGE2_E820_BIN := $(BUILD_DIR)/stage2_exp04_no_e820.bin
+EXP04_STAGE2_A20F_BIN := $(BUILD_DIR)/stage2_exp04_a20_fail.bin
+
+$(EXP04_STAGE1_TEST_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_exp04_test.o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_exp04_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
+
+$(EXP04_STAGE2_TEST_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD)
+
+$(EXP04_STAGE2_A20_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_DISABLE_A20)
+
+$(EXP04_STAGE2_E820_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_NO_E820)
+
+$(EXP04_STAGE2_A20F_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_A20_FAIL)
+
+$(EXP04_TEST_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_TEST_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04_STAGE2_TEST_BIN) of=$@ seek=1 conv=notrunc status=none
+
+$(EXP04_A20_FORCED_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04_STAGE2_A20_BIN) of=$@ seek=1 conv=notrunc status=none
+
+$(EXP04_NO_E820_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_E820_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04_STAGE2_E820_BIN) of=$@ seek=1 conv=notrunc status=none
+
+$(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04_STAGE2_A20F_BIN) of=$@ seek=1 conv=notrunc status=none
+
+# ============================================================
 # Run targets
 # ============================================================
 
@@ -288,14 +340,16 @@ gdb:
 
 # Run smoke test (headless, checks serial log and exit code)
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE)
+test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE) 33
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE_FAIL) 35
 	@echo "=== Running exp03 tests ==="
-	@bash $(TESTS_DIR)/boot/exp03.sh
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp03.sh
+	@echo "=== Running exp04 tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp04.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \
