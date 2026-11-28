@@ -1,4 +1,6 @@
 # MyOS Makefile
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 
 # Cross-friendly toolchain variables
 CC      ?= gcc
@@ -283,7 +285,7 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 	dd if=$(EXP04_STAGE2_A20F_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # ============================================================
-# Kernel Build Skeleton (Experiment 4b)
+# Kernel Build (Experiment 4b)
 # ============================================================
 KERNEL_MAX_SECTORS := 512
 KERNEL_MAX_BYTES   := 262144
@@ -292,19 +294,66 @@ KERNEL_ELF         := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN         := $(BUILD_DIR)/kernel.bin
 KERNEL_SIZE_INC    := $(BUILD_DIR)/kernel_size.inc
 
-KERNEL_LIB_OBJS    := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
+KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S
+KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
+                   $(KERNEL_DIR)/core/panic.c \
+                   $(KERNEL_DIR)/arch/x86/hal.c \
+                   $(KERNEL_DIR)/arch/x86/gdt.c \
+                   $(KERNEL_DIR)/drivers/vga.c \
+                   $(KERNEL_DIR)/drivers/serial.c \
+                   $(KERNEL_DIR)/lib/printf.c \
+                   $(KERNEL_DIR)/lib/string.c \
+                   $(KERNEL_DIR)/lib/compiler_support.c
+
+KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
+KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
+                   $(BUILD_DIR)/kernel/core/main.o \
+                   $(BUILD_DIR)/kernel/core/panic.o \
+                   $(BUILD_DIR)/kernel/arch/x86/hal.o \
+                   $(BUILD_DIR)/kernel/arch/x86/gdt.o \
+                   $(BUILD_DIR)/kernel/drivers/vga.o \
+                   $(BUILD_DIR)/kernel/drivers/serial.o \
+                   $(BUILD_DIR)/kernel/lib/printf.o \
+                   $(KERNEL_LIB_OBJS)
+
+KERNEL_HDRS     := $(wildcard $(KERNEL_DIR)/include/*.h $(KERNEL_DIR)/arch/*.h $(KERNEL_DIR)/arch/x86/*.h include/myos/*.h)
 
 # string.c and compiler_support.c MUST disable tree-loop-distribute-patterns so GCC
 # cannot rewrite their byte loops into recursive calls to memcpy/memset/memmove/memcmp.
-$(BUILD_DIR)/kernel/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_DIR)/include/kstring.h | $(BUILD_DIR)
+$(BUILD_DIR)/kernel/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_DIR)/include/kstring.h | $(BUILD_DIR)
+$(BUILD_DIR)/kernel/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-.PHONY: kernel-skeleton
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_BIN): $(KERNEL_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	@sz=$$(stat -c%s $@); \
+	if [ $$sz -gt $(KERNEL_MAX_BYTES) ]; then \
+		echo "Error: $@ is $$sz bytes, exceeds $(KERNEL_MAX_BYTES) ($(KERNEL_MAX_SECTORS) sectors)"; \
+		exit 1; \
+	fi
+
+$(KERNEL_SIZE_INC): $(KERNEL_BIN) | $(BUILD_DIR)
+	@sz=$$(stat -c%s $<); \
+	secs=$$(( (sz + 511) / 512 )); \
+	printf "/* Auto-generated from %s (%s bytes) */\n#define KERNEL_SECTORS %s\n" "$<" "$$sz" "$$secs" > $@
+
+.PHONY: kernel kernel-skeleton
+kernel: $(KERNEL_ELF) $(KERNEL_BIN) $(KERNEL_SIZE_INC)
 kernel-skeleton: $(KERNEL_LIB_OBJS)
 
 # ============================================================

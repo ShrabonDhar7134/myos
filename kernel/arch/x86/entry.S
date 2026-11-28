@@ -107,3 +107,6 @@ early_com1_putc:
 kernel_stack_bottom:
     .space 16384
 kernel_stack_top:
+
+.section .note.GNU-stack,"",@progbits
+

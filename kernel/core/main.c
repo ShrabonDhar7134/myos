@@ -19,9 +19,10 @@
 
 static struct myos_bootinfo k_bootinfo;
 
-/* Probes used to prove .bss zeroing (with TEST_POISON_RAM) and .data preservation */
-static uint8_t s_bss_probe[TEST_BSS_BYTES];
-static uint32_t s_data_probe = TEST_DATA_MAGIC;
+/* Probes used to prove .bss zeroing (with TEST_POISON_RAM) and .data preservation.
+ * Marked volatile so GCC -O2 cannot constant-fold or elide the arrays/checks. */
+static volatile uint8_t s_bss_probe[TEST_BSS_BYTES];
+static volatile uint32_t s_data_probe = TEST_DATA_MAGIC;
 
 _Static_assert(sizeof(struct myos_bootinfo) == 1552,
                "myos_bootinfo size mismatch");
