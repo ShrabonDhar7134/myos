@@ -45,21 +45,22 @@ Per ADR-005:
 
 ## Planned Memory Map (32-bit, 4 GiB)
 
-### Physical Map (Current: Experiment 4a — Real Mode & Flat Protected Mode)
+### Physical Map (Current: Experiment 4b — 32-bit Flat Kernel at 1 MiB)
 
 | Range | Use | Notes |
 |-------|-----|-------|
 | 0x00000000 – 0x000003FF | IVT (Interrupt Vector Table) | 1 KiB (unused in PM until IDT) |
 | 0x00000400 – 0x000004FF | BDA (BIOS Data Area) | 256 bytes |
-| 0x00000500 – 0x00000B0F | BootInfo (`struct myos_bootinfo`) | Magic `0x4F594D42`, `boot_drive`, E820 count + 64×24 B entries |
+| 0x00000500 – 0x00000B0F | Initial BootInfo (`struct myos_bootinfo`) | Magic `0x4F594D42`, `boot_drive`, E820 count + 64×24 B entries; copied to kernel `.bss` (`k_bootinfo`) |
 | 0x00000B10 – 0x00007BFF | Free conventional memory | Real-mode stack (`SP=0x7C00` grows down) |
-| 0x00007C00 – 0x00007DFF | Boot sector (stage 1) | 512 bytes, loaded by BIOS |
-| 0x00007E00 – 0x00009DFF | Stage 2 bootloader | 16 sectors (`8 KiB`), magic `'MY'` at `0x7E00` |
-| 0x00009E00 – 0x0009FBFF | Free conventional memory | Protected-mode stack (`ESP=0x90000` grows down) |
+| 0x00007C00 – 0x00007DFF | Boot sector (stage 1) | 512 bytes, loaded by BIOS from LBA 0 |
+| 0x00007E00 – 0x00009DFF | Stage 2 bootloader | 16 sectors (`8 KiB`, LBA 1..16), magic `'MY'` at `0x7E00`, temp GDT (reclaimable after `gdt_init`) |
+| 0x00010000 – 0x0004FFFF | Kernel real-mode bounce buffer | Up to 512 sectors (`256 KiB`) loaded from LBA 17 before PM copy |
+| 0x00050000 – 0x0009FBFF | Free conventional memory | Stage 2 protected-mode stack (`ESP=0x90000` grows down) |
 | 0x0009FC00 – 0x0009FFFF | EBDA (Extended BIOS Data Area) | 1 KiB, reserved |
 | 0x000A0000 – 0x000BFFFF | Video memory | VGA text buffer at `0xB8000` |
 | 0x000C0000 – 0x000FFFFF | ROMs / BIOS | Option ROMs, system BIOS |
-| 0x00100000+ | Extended memory | Kernel physical load address at `0x00100000` (1 MiB) |
+| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, `k_bootinfo`, `s_gdt` in `.bss` |
 
 ### Planned 32-bit VIRTUAL map (after paging enable, Exp 13)
 
@@ -70,9 +71,9 @@ Per ADR-005:
 | 0xC0100000 | Kernel virtual load address | Linked here, physical at 0x00100000 |
 
 **Page size**: 4 KiB (0x1000).
-**Kernel stack**: Per-CPU, 16 KiB, guarded by non-present page.
+**Kernel stack**: Per-CPU, 16 KiB (`.bss` `kernel_stack` in Exp 4b; guarded by non-present page after paging).
 
-**Current state**: Experiment 4a establishes 32-bit flat protected mode (`BootInfo` at `0x0500`, Stage 2 at `0x7E00..0x9DFF`, PM stack `ESP=0x90000`). Virtual map is planned for Exp 13 (paging).
+**Current state**: Experiment 4b loads the freestanding C11 kernel at `0x00100000` via Stage 2's `0x10000` bounce buffer, switches to a 16 KiB `.bss` kernel stack, preserves `BootInfo` in `k_bootinfo`, installs a kernel-owned GDT (`CS=0x08`, `DS=0x10`), initializes VGA + COM1 serial consoles (`kprintf`/`kpanic`), and halts cleanly. Virtual map is planned for Exp 13 (paging).
 
 ## Hardware Abstraction Layer (HAL) Plan
 
