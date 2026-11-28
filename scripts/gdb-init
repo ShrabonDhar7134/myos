@@ -86,11 +86,49 @@ define dump_bootinfo
 end
 
 # ========================================================================
-# AFTER STAGE 2: KERNEL TRANSITION (Experiment 4b+)
+# AFTER STAGE 2: KERNEL ENTRY & C DEBUGGING (Experiment 4b)
 # ========================================================================
-# Once the kernel ELF is loaded, set breakpoints at 32-bit addresses:
-#   - Kernel physical entry: 0x00100000 (1 MiB)
-#   - Kernel virtual entry:  0xC0100000 (high half, after paging enabled)
+# After protected mode is active (e.g., at pm_entry *0x806A or after),
+# run `kernel_symbols` (or run the commands manually) to switch to i386,
+# load kernel ELF symbols, and break at _kentry and kmain:
+#
+#   (gdb) set architecture i386
+#   (gdb) file build/kernel.elf
+#   (gdb) break _kentry
+#   (gdb) break kmain
+#   (gdb) continue
+define kernel_symbols
+  set architecture i386
+  file build/kernel.elf
+  break _kentry
+  break kmain
+end
+
+# Helper: decode BootInfo struct at physical 0x500 and E820 entries
+define bootinfo
+  set $bi_magic = *(unsigned int *)0x500
+  set $bi_drv   = *(unsigned int *)0x504
+  set $bi_cnt   = *(unsigned int *)0x508
+  set $bi_resv  = *(unsigned int *)0x50c
+  printf "BootInfo @ 0x0500: magic=0x%08x boot_drive=0x%02x e820_count=%u reserved=0x%x\n", $bi_magic, $bi_drv, $bi_cnt, $bi_resv
+  set $i = 0
+  while ($i < $bi_cnt && $i < 64)
+    set $ent = 0x510 + ($i * 24)
+    set $b_lo = *(unsigned int *)($ent + 0)
+    set $b_hi = *(unsigned int *)($ent + 4)
+    set $l_lo = *(unsigned int *)($ent + 8)
+    set $l_hi = *(unsigned int *)($ent + 12)
+    set $typ  = *(unsigned int *)($ent + 16)
+    set $acpi = *(unsigned int *)($ent + 20)
+    printf "  E820[%2u]: base=0x%08x%08x len=0x%08x%08x type=%u acpi=0x%x\n", $i, $b_hi, $b_lo, $l_hi, $l_lo, $typ, $acpi
+    set $i = $i + 1
+  end
+end
+
+# Helper: dump top 16 dwords of current stack
+define stackdump
+  x/16wx $esp
+end
 
 # ========================================================================
 # Useful commands for debugging:

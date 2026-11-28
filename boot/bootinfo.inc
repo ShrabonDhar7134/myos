@@ -32,4 +32,18 @@
 #define E820_FUNC                0xE820
 #define MIN_HIGH_MEM_ADDR        0x00100000  /* 1 MiB */
 
+/* Kernel entry protocol constants (must match docs/BOOT-PROTOCOL.md) */
+#ifndef KERNEL_LBA
+#define KERNEL_LBA               17
+#endif
+#ifndef KERNEL_LOAD_BUF
+#define KERNEL_LOAD_BUF          0x10000
+#endif
+#ifndef KERNEL_PHYS
+#define KERNEL_PHYS              0x100000
+#endif
+#ifndef KERNEL_MAX_SECTORS
+#define KERNEL_MAX_SECTORS       512
+#endif
+
 #endif /* BOOTINFO_INC */

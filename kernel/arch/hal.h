@@ -1,0 +1,31 @@
+/*
+ * MyOS Hardware Abstraction Layer (HAL)
+ * Isolates architecture-specific I/O and console primitives per ADR-005.
+ */
+
+#ifndef MYOS_ARCH_HAL_H
+#define MYOS_ARCH_HAL_H
+
+#include <stdint.h>
+
+#define KTEST_EXIT_PASS 0x10U
+#define KTEST_EXIT_FAIL 0x11U
+
+void hal_outb(uint16_t port, uint8_t val);
+uint8_t hal_inb(uint16_t port);
+__attribute__((noreturn)) void hal_halt(void);
+
+void hal_serial_init(void);
+void hal_serial_putc(char c);
+
+void hal_vga_init(void);
+void hal_vga_clear(void);
+void hal_vga_set_color(uint8_t fg, uint8_t bg);
+void hal_vga_putc(char c);
+void hal_vga_puts(const char *s);
+
+#ifdef TEST_BUILD
+void ktest_exit(uint8_t code);
+#endif
+
+#endif /* MYOS_ARCH_HAL_H */

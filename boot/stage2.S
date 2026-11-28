@@ -25,6 +25,13 @@
 #include "boot.inc"
 #include "bootinfo.inc"
 
+#ifndef TEST_STOP_AFTER_PM
+#include "kernel_size.inc"
+#if KERNEL_SECTORS > KERNEL_MAX_SECTORS
+#error "KERNEL_SECTORS exceeds KERNEL_MAX_SECTORS (512)"
+#endif
+#endif
+
 .code16
 .section .text
 .global _stage2_start
@@ -88,17 +95,22 @@ e820_ok:
     je a20_already_on
     movw $msg_a20_enabled, %si
     call rm_puts
-    jmp setup_pm
+    jmp after_a20
 
 a20_already_on:
     movw $msg_a20_on, %si
     call rm_puts
-    jmp setup_pm
+    jmp after_a20
 
 a20_fail_path:
     movw $msg_a20_fail, %si
     call rm_puts
     jmp rm_halt_failure
+
+after_a20:
+#ifndef TEST_STOP_AFTER_PM
+    call load_kernel
+#endif
 
     /* 5. Load GDT and switch to 32-bit protected mode */
 setup_pm:
@@ -510,6 +522,100 @@ kbc_wait_out_loop:
     stc
     ret
 
+#ifndef TEST_STOP_AFTER_PM
+/* ============================================================
+ * LOAD_KERNEL: Check INT 13h extensions and read KERNEL_SECTORS from KERNEL_LBA
+ * into KERNEL_LOAD_BUF (0x10000) in chunks of <= 64 sectors.
+ * Register contract:
+ *   Input:  DS=0, ES=0, boot_drive_rm set
+ *   Output: returns on success; halts (exit 35 in TEST_BUILD) on failure
+ *   Clobbers: AX, BX, CX, DX, SI
+ * ============================================================ */
+load_kernel:
+    /* 1. Check INT 13h extensions (AH=0x41) */
+    movw $0x55AA, %bx
+    movb $INT_DISK_EXT, %ah
+    movb boot_drive_rm, %dl
+    int $INT_DISK
+    jc no_int13_ext
+    cmpw $0xAA55, %bx
+    jne no_int13_ext
+
+    /* 2. Initialize chunked read state */
+    movl $KERNEL_LBA, k_lba
+    movw $KERNEL_SECTORS, k_secs_left
+    movw $KERNEL_LOAD_SEG, k_seg
+
+lk_chunk_loop:
+    movw k_secs_left, %ax
+    testw %ax, %ax
+    jz lk_done
+    cmpw $KERNEL_CHUNK_SECS, %ax
+    jbe lk_chunk_ok
+    movw $KERNEL_CHUNK_SECS, %ax
+lk_chunk_ok:
+    movw %ax, k_chunk
+    movb $MAX_RETRIES, k_retry
+
+lk_retry_loop:
+    /* Build 16-byte DAP at k_dap */
+    movb $DAP_SIZE, k_dap
+    movb $DAP_RESERVED, k_dap + 1
+    movw k_chunk, %ax
+    movw %ax, k_dap + 2
+    movw $0x0000, k_dap + 4
+    movw k_seg, %ax
+    movw %ax, k_dap + 6
+    movl k_lba, %eax
+    movl %eax, k_dap + 8
+    movl $0, k_dap + 12
+
+    movb $INT_DISK_READ_EXT, %ah
+    movw $k_dap, %si
+    movb boot_drive_rm, %dl
+    int $INT_DISK
+    jnc lk_chunk_done
+
+    decb k_retry
+    jz lk_read_err
+
+    /* Reset disk controller before next attempt (AH preserved via push/pop? Wait: AH=0 is reset) */
+    movb $INT_DISK_RESET, %ah
+    movb boot_drive_rm, %dl
+    int $INT_DISK
+    jmp lk_retry_loop
+
+lk_chunk_done:
+    movzwl k_chunk, %eax
+    addl %eax, k_lba
+    subw %ax, k_secs_left
+    /* Advance segment by k_chunk * (512 / 16) = k_chunk << 5 paragraphs */
+    shlw $5, %ax
+    addw %ax, k_seg
+    jmp lk_chunk_loop
+
+lk_done:
+    movw $msg_kernel_loaded, %si
+    call rm_puts
+    ret
+
+no_int13_ext:
+    movw $msg_no_int13_ext, %si
+    call rm_puts
+    jmp rm_halt_failure
+
+lk_read_err:
+    pushw %ax
+    movw $msg_kernel_err, %si
+    call rm_puts
+    popw %ax
+    movb %ah, %al
+    call rm_put_hex8
+    movw $msg_crlf, %si
+    call rm_puts
+    jmp rm_halt_failure
+#endif /* !TEST_STOP_AFTER_PM */
+
 /* ============================================================
  * 32-BIT PROTECTED MODE ENTRY
  * ============================================================ */
@@ -556,7 +662,8 @@ vga_done:
     movl $msg_crlf_pm, %esi
     call pm_puts
 
-    /* 9. Halt (or exit 33 in TEST_BUILD) */
+#ifdef TEST_STOP_AFTER_PM
+    /* Exp04a regression stop point: halt (or exit 33 in TEST_BUILD) */
 #ifdef TEST_BUILD
     movw $DEBUG_EXIT_PORT, %dx
     movb $DEBUG_EXIT_SUCCESS, %al
@@ -566,6 +673,37 @@ pm_halt_loop:
     cli
     hlt
     jmp pm_halt_loop
+#else
+    /* Exp04b: copy kernel from bounce buffer 0x10000 to 0x100000 and jump */
+    movl $msg_jumping_kernel, %esi
+    call pm_puts
+
+#if defined(TEST_BUILD) && defined(TEST_POISON_RAM)
+    /* Fill 0x100000..0x200000 (1 MiB = 0x40000 dwords) with 0xAA */
+    movl $KERNEL_PHYS, %edi
+    movl $0xAAAAAAAA, %eax
+    movl $0x40000, %ecx
+    cld
+    rep stosl
+#endif
+
+    /* Copy KERNEL_SECTORS * 512 bytes (128 dwords/sector) to KERNEL_PHYS */
+    movl $KERNEL_LOAD_BUF, %esi
+    movl $KERNEL_PHYS, %edi
+    movl $(KERNEL_SECTORS * 128), %ecx
+    cld
+    rep movsl
+
+    /* Set up kernel entry protocol: EBX = 0x500, EAX = BOOTINFO_MAGIC */
+    movl $BOOTINFO_ADDR, %ebx
+#if defined(TEST_BUILD) && defined(TEST_BAD_BOOT_MAGIC)
+    movl $0xDEADBEEF, %eax
+#else
+    movl $BOOTINFO_MAGIC, %eax
+#endif
+    movl $KERNEL_PHYS, %ecx
+    jmp *%ecx
+#endif /* TEST_STOP_AFTER_PM */
 
 /* ============================================================
  * PM_PUTC: Write AL to COM1 in 32-bit mode (polling LSR 0x3FD bit 5)
@@ -733,3 +871,18 @@ msg_pm_ok:         .asciz "Protected mode OK\r\n"
 msg_cr0_prefix:    .asciz "CR0=0x"
 msg_cs_prefix:     .asciz "CS=0x"
 msg_crlf_pm:       .asciz "\r\n"
+
+#ifndef TEST_STOP_AFTER_PM
+k_lba:             .long 0
+k_secs_left:       .word 0
+k_seg:             .word 0
+k_chunk:           .word 0
+k_retry:           .byte 0
+.align 2
+k_dap:             .zero DAP_SIZE
+
+msg_no_int13_ext:  .asciz "No INT13 ext\r\n"
+msg_kernel_err:    .asciz "Kernel read error: 0x"
+msg_kernel_loaded: .asciz "Kernel loaded\r\n"
+msg_jumping_kernel:.asciz "Jumping to kernel\r\n"
+#endif

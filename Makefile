@@ -1,4 +1,6 @@
 # MyOS Makefile
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 
 # Cross-friendly toolchain variables
 CC      ?= gcc
@@ -10,8 +12,9 @@ GDB     ?= gdb
 CPPCHECK ?= cppcheck
 CLANG_TIDY ?= clang-tidy
 
-# Architecture flags
-ARCH     := i386
+# Architecture flags & include paths (per ADR-006)
+ARCH            := i386
+KERNEL_INCLUDES := -Ikernel -Ikernel/include -Iinclude -Iuser/include
 
 # CFLAGS with explanations for each flag (Ubuntu 24.04 GCC 13 defaults)
 # -m32                  : Generate 32-bit code
@@ -31,6 +34,7 @@ CFLAGS   := -m32 -std=c11 -ffreestanding -nostdlib -fno-pic -fno-pie \
             -fno-stack-protector -fcf-protection=none \
             -fno-asynchronous-unwind-tables -mgeneral-regs-only \
             -U_FORTIFY_SOURCE -Wall -Wextra -Werror -O2 -g
+KERNEL_CFLAGS := $(CFLAGS) $(KERNEL_INCLUDES)
 
 ASFLAGS  := --32
 
@@ -78,6 +82,14 @@ EXP03_STAGE2_STUB_BIN := $(BUILD_DIR)/stage2_stub.bin
 STAGE2_SRC        := $(BOOT_DIR)/stage2.S
 STAGE2_BIN        := $(BUILD_DIR)/stage2.bin
 
+# Kernel build paths (defined before stage2 prerequisite expansion)
+KERNEL_MAX_SECTORS := 512
+KERNEL_MAX_BYTES   := 262144
+KERNEL_LDS         := $(KERNEL_DIR)/linker.ld
+KERNEL_ELF         := $(BUILD_DIR)/kernel.elf
+KERNEL_BIN         := $(BUILD_DIR)/kernel.bin
+KERNEL_SIZE_INC    := $(BUILD_DIR)/kernel_size.inc
+
 # Production image (no TEST_BUILD, real stage1 + real stage2)
 EXP03_IMAGE       := $(BUILD_DIR)/myos.img
 
@@ -94,9 +106,15 @@ EXP04_A20_FORCED_IMAGE := $(BUILD_DIR)/myos_exp04_a20_forced.img
 EXP04_NO_E820_IMAGE    := $(BUILD_DIR)/myos_exp04_no_e820.img
 EXP04_A20_FAIL_IMAGE   := $(BUILD_DIR)/myos_exp04_a20_fail.img
 
+# Exp04b test images (with TEST_BUILD + real stage2.S + real kernel)
+EXP04B_TEST_IMAGE      := $(BUILD_DIR)/myos_exp04b_test.img
+EXP04B_POISON_IMAGE    := $(BUILD_DIR)/myos_exp04b_poison.img
+EXP04B_BAD_MAGIC_IMAGE := $(BUILD_DIR)/myos_exp04b_bad_magic.img
+EXP04B_PANIC_IMAGE     := $(BUILD_DIR)/myos_exp04b_panic.img
+
 # Default target
 .PHONY: all
-all: image
+all: $(EXP03_IMAGE)
 
 # Ensure build directory exists and initialize build log
 $(BUILD_DIR):
@@ -114,7 +132,7 @@ endef
 
 # Build helper for real stage 2 (linked at 0x7E00, fail if > STAGE2_MAX_BYTES, pad to STAGE2_MAX_BYTES)
 define BUILD_STAGE2
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) -o $(BUILD_DIR)/$(notdir $(basename $(1))).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 $(2) -I$(BUILD_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $(1))).o $< 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(1) $(BUILD_DIR)/$(notdir $(basename $(1))).o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	@sz=$$(stat -c%s $(1)); \
 	if [ $$sz -gt $(STAGE2_MAX_BYTES) ]; then \
@@ -159,7 +177,7 @@ $(EXP03_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(call BUILD_BOOT_SECTOR)
 
 # Build real stage 2 (at 0x7E00, 8 KiB padded, with STAGE2_MAGIC)
-$(STAGE2_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
+$(STAGE2_BIN): $(STAGE2_SRC) $(KERNEL_SIZE_INC) | $(BUILD_DIR)
 	$(call BUILD_STAGE2,$@,)
 
 # Build stage 2 stub (for exp03 regression tests)
@@ -168,15 +186,17 @@ $(EXP03_STAGE2_STUB_BIN): $(EXP03_STAGE2_STUB_SRC) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $@ $(BUILD_DIR)/stage2_stub.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2_stub
 
-# Production image: stage 1 at LBA 0, real stage 2 at LBA 1..16, padded to 1.44MB
-.PHONY: exp03-image exp04-image
+# Production image: stage 1 at LBA 0, real stage 2 at LBA 1..16, kernel at LBA 17.., padded to 1.44MB
+.PHONY: exp03-image exp04-image exp04b-image
 exp03-image: $(EXP03_IMAGE)
 exp04-image: $(EXP03_IMAGE)
+exp04b-image: $(EXP03_IMAGE)
 
-$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(STAGE2_BIN) | $(BUILD_DIR)
+$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(EXP03_STAGE1_BIN) of=$@ conv=notrunc status=none
 	dd if=$(STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_BIN) of=$@ seek=17 conv=notrunc status=none
 
 # Test images (built with TEST_BUILD for debug exit)
 # Positive test: normal stage 1 + stage 2 stub (exp03 regression)
@@ -249,16 +269,16 @@ $(EXP04_STAGE1_TEST_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
 $(EXP04_STAGE2_TEST_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM)
 
 $(EXP04_STAGE2_A20_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_DISABLE_A20)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_DISABLE_A20)
 
 $(EXP04_STAGE2_E820_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_NO_E820)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_FORCE_NO_E820)
 
 $(EXP04_STAGE2_A20F_BIN): $(STAGE2_SRC) | $(BUILD_DIR)
-	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_FORCE_A20_FAIL)
+	$(call BUILD_STAGE2,$@,-DTEST_BUILD -DTEST_STOP_AFTER_PM -DTEST_FORCE_A20_FAIL)
 
 $(EXP04_TEST_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_TEST_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
@@ -281,13 +301,201 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 	dd if=$(EXP04_STAGE2_A20F_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # ============================================================
+# Kernel Build (Experiment 4b)
+# ============================================================
+
+KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S
+KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
+                   $(KERNEL_DIR)/core/panic.c \
+                   $(KERNEL_DIR)/arch/x86/hal.c \
+                   $(KERNEL_DIR)/arch/x86/gdt.c \
+                   $(KERNEL_DIR)/drivers/vga.c \
+                   $(KERNEL_DIR)/drivers/serial.c \
+                   $(KERNEL_DIR)/lib/printf.c \
+                   $(KERNEL_DIR)/lib/string.c \
+                   $(KERNEL_DIR)/lib/compiler_support.c
+
+KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
+KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
+                   $(BUILD_DIR)/kernel/core/main.o \
+                   $(BUILD_DIR)/kernel/core/panic.o \
+                   $(BUILD_DIR)/kernel/arch/x86/hal.o \
+                   $(BUILD_DIR)/kernel/arch/x86/gdt.o \
+                   $(BUILD_DIR)/kernel/drivers/vga.o \
+                   $(BUILD_DIR)/kernel/drivers/serial.o \
+                   $(BUILD_DIR)/kernel/lib/printf.o \
+                   $(KERNEL_LIB_OBJS)
+
+KERNEL_HDRS     := $(wildcard $(KERNEL_DIR)/include/*.h $(KERNEL_DIR)/arch/*.h $(KERNEL_DIR)/arch/x86/*.h include/myos/*.h)
+
+# string.c and compiler_support.c MUST disable tree-loop-distribute-patterns so GCC
+# cannot rewrite their byte loops into recursive calls to memcpy/memset/memmove/memcmp.
+$(BUILD_DIR)/kernel/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_BIN): $(KERNEL_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	@sz=$$(stat -c%s $@); \
+	if [ $$sz -gt $(KERNEL_MAX_BYTES) ]; then \
+		echo "Error: $@ is $$sz bytes, exceeds $(KERNEL_MAX_BYTES) ($(KERNEL_MAX_SECTORS) sectors)"; \
+		exit 1; \
+	fi
+
+$(KERNEL_SIZE_INC): $(KERNEL_BIN) | $(BUILD_DIR)
+	@sz=$$(stat -c%s $<); \
+	secs=$$(( (sz + 511) / 512 )); \
+	printf "/* Auto-generated from %s (%s bytes) */\n#define KERNEL_SECTORS %s\n" "$<" "$$sz" "$$secs" > $@
+
+# ============================================================
+# Experiment 4b Test Kernels & Disk Images
+# ============================================================
+
+KERNEL_TEST_OBJS     := $(patsubst $(BUILD_DIR)/kernel/%,$(BUILD_DIR)/kernel_test/%,$(KERNEL_OBJS))
+KERNEL_TEST_ELF      := $(BUILD_DIR)/kernel_test.elf
+KERNEL_TEST_BIN      := $(BUILD_DIR)/kernel_test.bin
+KERNEL_TEST_SIZE_INC := $(BUILD_DIR)/exp04b_test/kernel_size.inc
+
+KERNEL_PANIC_OBJS     := $(patsubst $(BUILD_DIR)/kernel/%,$(BUILD_DIR)/kernel_panic/%,$(KERNEL_OBJS))
+KERNEL_PANIC_ELF      := $(BUILD_DIR)/kernel_panic.elf
+KERNEL_PANIC_BIN      := $(BUILD_DIR)/kernel_panic.bin
+KERNEL_PANIC_SIZE_INC := $(BUILD_DIR)/exp04b_panic/kernel_size.inc
+
+$(BUILD_DIR)/kernel_test/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_test/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_TEST_ELF): $(KERNEL_TEST_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_TEST_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_TEST_BIN): $(KERNEL_TEST_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	@sz=$$(stat -c%s $@); \
+	if [ $$sz -gt $(KERNEL_MAX_BYTES) ]; then \
+		echo "Error: $@ is $$sz bytes, exceeds $(KERNEL_MAX_BYTES) ($(KERNEL_MAX_SECTORS) sectors)"; \
+		exit 1; \
+	fi
+
+$(KERNEL_TEST_SIZE_INC): $(KERNEL_TEST_BIN) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@sz=$$(stat -c%s $<); \
+	secs=$$(( (sz + 511) / 512 )); \
+	printf "/* Auto-generated from %s (%s bytes) */\n#define KERNEL_SECTORS %s\n" "$<" "$$sz" "$$secs" > $@
+
+$(BUILD_DIR)/kernel_panic/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -DTEST_PANIC -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_panic/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -DTEST_PANIC -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -DTEST_PANIC -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_PANIC $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_PANIC_ELF): $(KERNEL_PANIC_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_PANIC_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(KERNEL_PANIC_BIN): $(KERNEL_PANIC_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	@sz=$$(stat -c%s $@); \
+	if [ $$sz -gt $(KERNEL_MAX_BYTES) ]; then \
+		echo "Error: $@ is $$sz bytes, exceeds $(KERNEL_MAX_BYTES) ($(KERNEL_MAX_SECTORS) sectors)"; \
+		exit 1; \
+	fi
+
+$(KERNEL_PANIC_SIZE_INC): $(KERNEL_PANIC_BIN) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@sz=$$(stat -c%s $<); \
+	secs=$$(( (sz + 511) / 512 )); \
+	printf "/* Auto-generated from %s (%s bytes) */\n#define KERNEL_SECTORS %s\n" "$<" "$$sz" "$$secs" > $@
+
+EXP04B_STAGE2_TEST_BIN      := $(BUILD_DIR)/stage2_exp04b_test.bin
+EXP04B_STAGE2_POISON_BIN    := $(BUILD_DIR)/stage2_exp04b_poison.bin
+EXP04B_STAGE2_BAD_MAGIC_BIN := $(BUILD_DIR)/stage2_exp04b_bad_magic.bin
+EXP04B_STAGE2_PANIC_BIN     := $(BUILD_DIR)/stage2_exp04b_panic.bin
+
+$(EXP04B_STAGE2_TEST_BIN): $(STAGE2_SRC) $(KERNEL_TEST_SIZE_INC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-I$(BUILD_DIR)/exp04b_test -DTEST_BUILD)
+
+$(EXP04B_STAGE2_POISON_BIN): $(STAGE2_SRC) $(KERNEL_TEST_SIZE_INC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-I$(BUILD_DIR)/exp04b_test -DTEST_BUILD -DTEST_POISON_RAM)
+
+$(EXP04B_STAGE2_BAD_MAGIC_BIN): $(STAGE2_SRC) $(KERNEL_TEST_SIZE_INC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-I$(BUILD_DIR)/exp04b_test -DTEST_BUILD -DTEST_BAD_BOOT_MAGIC)
+
+$(EXP04B_STAGE2_PANIC_BIN): $(STAGE2_SRC) $(KERNEL_PANIC_SIZE_INC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2,$@,-I$(BUILD_DIR)/exp04b_panic -DTEST_BUILD)
+
+$(EXP04B_TEST_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04B_STAGE2_TEST_BIN) $(KERNEL_TEST_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04B_STAGE2_TEST_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_TEST_BIN) of=$@ seek=17 conv=notrunc status=none
+
+$(EXP04B_POISON_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04B_STAGE2_POISON_BIN) $(KERNEL_TEST_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04B_STAGE2_POISON_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_TEST_BIN) of=$@ seek=17 conv=notrunc status=none
+
+$(EXP04B_BAD_MAGIC_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04B_STAGE2_BAD_MAGIC_BIN) $(KERNEL_TEST_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04B_STAGE2_BAD_MAGIC_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_TEST_BIN) of=$@ seek=17 conv=notrunc status=none
+
+$(EXP04B_PANIC_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04B_STAGE2_PANIC_BIN) $(KERNEL_PANIC_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP04B_STAGE2_PANIC_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_PANIC_BIN) of=$@ seek=17 conv=notrunc status=none
+
+.PHONY: kernel kernel-skeleton
+kernel: $(KERNEL_ELF) $(KERNEL_BIN) $(KERNEL_SIZE_INC)
+kernel-skeleton: $(KERNEL_LIB_OBJS)
+
+# ============================================================
 # Run targets
 # ============================================================
 
-# Run QEMU with serial stdio (Exp 3 production image)
+# Run QEMU with serial stdio (production image: stage1 + stage2 + kernel)
 .PHONY: run
 run: $(EXP03_IMAGE)
 	$(QEMU) \
+		-m 128M \
 		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
@@ -321,6 +529,7 @@ run-headless: $(EXP03_IMAGE)
 .PHONY: debug
 debug: $(EXP03_IMAGE)
 	$(QEMU) \
+		-m 128M \
 		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
@@ -335,12 +544,41 @@ gdb:
 	$(GDB) -x $(SCRIPTS_DIR)/gdb-init
 
 # ============================================================
+# Host Unit Tests (ASan + UBSan)
+# ============================================================
+HOST_CC     ?= gcc
+HOST_CFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -Wall -Wextra -Werror -I$(KERNEL_DIR) -I$(KERNEL_DIR)/include -Iinclude
+UNIT_DIR    := $(TESTS_DIR)/unit
+UNIT_BUILD  := $(BUILD_DIR)/unit
+UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)/test_ksafe
+
+$(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_string: $(UNIT_DIR)/test_string.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_ksafe: $(UNIT_DIR)/test_ksafe.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+.PHONY: unit
+unit: $(UNIT_BINS)
+	@echo "=== Running host unit tests (ASan + UBSan) ==="
+	@$(UNIT_BUILD)/test_printf
+	@$(UNIT_BUILD)/test_string
+	@$(UNIT_BUILD)/test_ksafe
+
+# ============================================================
 # Test targets
 # ============================================================
 
-# Run smoke test (headless, checks serial log and exit code)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b)
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -350,6 +588,8 @@ test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp03.sh
 	@echo "=== Running exp04 tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp04.sh
+	@echo "=== Running exp04b tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp04b.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \

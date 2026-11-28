@@ -18,57 +18,55 @@ sudo apt update && sudo apt install -y \
 
 ### Build & Run
 ```bash
-make exp03-image  # Create build/myos.img (Experiment 3 production)
-make run          # QEMU with serial output to terminal (Exp 3 production)
+make all          # Build build/myos.img (stage1 + stage2 + kernel)
+make kernel       # Build build/kernel.elf, build/kernel.bin, build/kernel_size.inc
+make run          # QEMU (-m 128M) with serial output to terminal
 make run-smoke    # QEMU with serial output to terminal (smoke test image)
-make run-headless # QEMU headless with serial log + debug exit (Exp 3)
-make debug        # QEMU paused, attach with: gdb -x scripts/gdb-init
+make run-headless # QEMU headless with serial log + debug exit
+make debug        # QEMU paused (-m 128M), attach with: gdb -x scripts/gdb-init
 make gdb          # Run gdb from repo root with scripts/gdb-init
-make test         # Headless tests (smoke + exp03, prints PASS/FAIL)
-make lint         # Static analysis on C sources
+make unit         # Host unit tests (ASan + UBSan)
+make test         # All tests (unit + smoke + exp03 + exp04 + exp04b)
+make lint         # Static analysis (cppcheck + clang-tidy) on C sources
 make clean        # Remove build/
 ```
 
-### Smoke Test
-The smoke test writes `M` to COM1 (serial port) and exits QEMU via isa-debug-exit.
+### Bootloader & Kernel Execution (Experiment 4)
+Stage 1 (`boot/boot.S`, LBA 0) loads Stage 2 (`boot/stage2.S`, LBA 1..16). Stage 2 collects the BIOS E820 memory map into `0x0500`, enables A20, loads `kernel.bin` from LBA 17 into bounce buffer `0x10000`, switches to 32-bit protected mode, copies the kernel to `0x00100000`, and jumps to `_kentry`. The freestanding C11 kernel preserves `BootInfo`, installs its own GDT, initializes VGA + COM1 consoles (`kprintf`, `kpanic`), runs self-tests, and halts cleanly:
 ```bash
-make test
-# Output: PASS
-```
-
-### Experiment 3 Bootloader
-The Experiment 3 bootloader loads stage 2 from disk (LBA 1) with retry logic:
-```bash
-make exp03-image  # Creates build/myos.img
-make run          # Boots the Exp 3 image in QEMU
+make all
+make run
 ```
 
 ## Project Structure
 ```
-boot/           # Boot sector (smoke.S, boot.S, boot_baddrive.S), stage-2 loader (stage2_stub.S)
-kernel/         # Kernel subsystems (core, mm, proc, ipc, sync, fs, drivers, syscall)
-kernel/arch/    # Architecture-specific code (x86, arm64)
-kernel/include/ # Kernel-private headers
-include/myos/   # Shared headers (kernel + user): syscall numbers, errno, capabilities, ABI
-user/           # Userland (libmyos, init, shell, bridge, tools)
-user/include/   # Userland headers
-host-tools/     # Build-time tools (future)
-tests/          # Test suites (boot/, attacks/)
-scripts/        # Helper scripts (check-env.sh, gdb-init, force_disk_error.py, check-boot-sector.sh, check-eof-newline.sh)
-docs/           # Architecture, threat model, decisions, roadmap, syscalls, EXP03-BOOTLOADER.md
+boot/           # Boot sector (boot.S, smoke.S, smoke_fail.S), stage 2 (stage2.S, stage2_stub.S), boot.inc, bootinfo.inc
+kernel/         # Kernel entry, core, GDT, HAL, drivers (vga, serial), lib (printf, string, compiler_support), linker.ld
+kernel/arch/    # Architecture-specific code (x86: entry.S, hal.c, gdt.c, gdt.h; hal.h)
+kernel/include/ # Kernel-private headers (hal.h, kcompiler.h, kprintf.h, ksafe.h, kstring.h, panic.h, serial.h, vga.h)
+include/myos/   # Shared headers (kernel + user): bootinfo.h, types.h
+user/           # Userland (future experiments)
+user/include/   # Userland headers (future experiments)
+tests/          # Test suites (boot/: smoke.sh, exp03.sh, exp04.sh, exp04b.sh, golden/; unit/: test_*.c)
+scripts/        # Helper scripts (check-env.sh, gdb-init, check-boot-sector.sh, check-eof-newline.sh)
+docs/           # Architecture, boot protocol, decisions, roadmap, syscalls, threat model, EXP03..EXP04B guides
 build/          # Build output (gitignored)
 ```
 
 ## Documentation
 - [ROADMAP](docs/ROADMAP.md) — Phases A–H, 14 experiments
 - [ARCHITECTURE](docs/ARCHITECTURE.md) — Layered diagram, memory map, HAL
+- [BOOT-PROTOCOL](docs/BOOT-PROTOCOL.md) — Stage 2 to kernel `_kentry` handoff ABI and BootInfo contract
 - [THREAT_MODEL](docs/THREAT_MODEL.md) — Assets, attackers, mitigations
-- [DECISIONS](docs/DECISIONS.md) — ADR-001 (x86/QEMU), ADR-002 (C/GAS), ADR-003 (AT&T syntax), ADR-004 (experiment tags), ADR-005 (directory layout), ADR-006 (include convention), ADR-007 (non-experiment tags)
+- [DECISIONS](docs/DECISIONS.md) — ADR-001 through ADR-011
 - [SYSCALLS](docs/SYSCALLS.md) — Syscall table and i386 ABI
+- [EXP03-BOOTLOADER](docs/EXP03-BOOTLOADER.md) — Experiment 3 bootloader guide
+- [EXP04-PROTECTED-MODE](docs/EXP04-PROTECTED-MODE.md) — Experiment 4a protected mode guide
+- [EXP04B-KERNEL-ENTRY](docs/EXP04B-KERNEL-ENTRY.md) — Experiment 4b kernel entry, C runtime, GDT, and console guide
 
 ## Current Phase
-**Experiment 1-2 Scaffold**: Repository setup, build system, CI smoke test.
-Next: `exp03-bootloader` — BIOS boot sector loads stage-2 from disk (LBA).
+**Experiment 4 Complete (4a + 4b)**: 32-bit protected mode activation, kernel load at `0x00100000`, `_kentry`, `kearly_entry`/`kmain`, kernel-owned GDT, VGA + COM1 console, `kprintf`/`kpanic`, ASan/UBSan host unit tests, and QEMU byte-exact verification.
+Next: Experiment 5 (interrupts / IDT) per [ROADMAP](docs/ROADMAP.md).
 
 **Note**: Experiments 1 and 2 are "Not for Evaluation" per the lab sheet. Tag `exp01-setup` is a historic alias and must not be deleted.
 

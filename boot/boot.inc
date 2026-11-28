@@ -21,6 +21,14 @@
 #error "STAGE2_SECTORS must be <= 17 so CHS floppy read stays within one track"
 #endif
 
+/* Kernel disk layout & bounce buffer (Experiment 4b) */
+#define KERNEL_LBA         17          /* Starts right after LBA 0 + 16 stage-2 sectors */
+#define KERNEL_LOAD_BUF    0x10000     /* Real-mode bounce buffer (64 KiB mark) */
+#define KERNEL_LOAD_SEG    0x1000      /* Real-mode segment for 0x10000 */
+#define KERNEL_PHYS        0x100000    /* Kernel physical load/link address (1 MiB) */
+#define KERNEL_MAX_SECTORS 512         /* 256 KiB max -> buffer 0x10000..0x4FFFF */
+#define KERNEL_CHUNK_SECS  64          /* Max 64 sectors (32 KiB) per INT 13h call */
+
 /* BIOS interrupts */
 #define INT_VIDEO 0x10
 #define INT_DISK 0x13
