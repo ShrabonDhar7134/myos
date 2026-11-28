@@ -1,0 +1,60 @@
+# MyOS
+
+A 32-bit x86 educational-to-professional operating system. Built for a university OS lab (14 experiments) with a long-term vision of a secure communications OS.
+
+## Quickstart
+
+### Prerequisites (Ubuntu 24.04)
+```bash
+sudo apt update && sudo apt install -y \
+    build-essential gcc-multilib gdb qemu-system-x86 \
+    cppcheck clang-tidy make
+```
+
+### Verify Environment
+```bash
+./scripts/check-env.sh
+```
+
+### Build & Run
+```bash
+make image      # Create build/os.img
+make run        # QEMU with serial output to terminal
+make debug      # QEMU paused, attach with: gdb -x scripts/gdb-init
+make test       # Headless smoke test (prints PASS/FAIL)
+make lint       # Static analysis on C sources
+make clean      # Remove build/
+```
+
+### Smoke Test
+The smoke test writes `M` to COM1 (serial port) and exits QEMU via isa-debug-exit.
+```bash
+make test
+# Output: PASS
+```
+
+## Project Structure
+```
+boot/           # Boot sector (smoke.S), stage-2 loader (future)
+kernel/         # Kernel subsystems (core, mm, proc, ipc, sync, fs, drivers, syscall)
+user/           # Userland (libmyos, init, shell, bridge, tools)
+host-tools/     # Build-time tools (future)
+tests/          # Test suites (boot/, attacks/)
+scripts/        # Helper scripts (check-env.sh, gdb-init)
+docs/           # Architecture, threat model, decisions, roadmap, syscalls
+build/          # Build output (gitignored)
+```
+
+## Documentation
+- [ROADMAP](docs/ROADMAP.md) — Phases A–H, 14 experiments
+- [ARCHITECTURE](docs/ARCHITECTURE.md) — Layered diagram, memory map, HAL
+- [THREAT_MODEL](docs/THREAT_MODEL.md) — Assets, attackers, mitigations
+- [DECISIONS](docs/DECISIONS.md) — ADR-001 (x86/QEMU), ADR-002 (C/GAS)
+- [SYSCALLS](docs/SYSCALLS.md) — Syscall table header
+
+## Current Phase
+**Experiment 1-2 Scaffold**: Repository setup, build system, CI smoke test.
+Next: `exp03-bootloader` — BIOS boot sector loads stage-2 from disk (LBA).
+
+## License
+MIT (or as specified per experiment)

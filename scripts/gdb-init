@@ -1,0 +1,30 @@
+# MyOS GDB Initialization Script
+# Usage: gdb -x scripts/gdb-init
+# Attaches to QEMU started with: make debug
+
+# Connect to QEMU's GDB stub (port 1234)
+target remote :1234
+
+# At boot, the CPU is in 16-bit real mode (BIOS).
+# Set architecture to i8086 for real-mode debugging.
+set architecture i8086
+
+# The boot sector loads at 0x7C00. Set a breakpoint at the entry point.
+break *0x7C00
+
+# Continue to the breakpoint
+continue
+
+# After the boot sector jumps to protected mode (32-bit),
+# you MUST switch architecture to i386:
+#   (gdb) set architecture i386
+# Then set breakpoints at 32-bit addresses (e.g., kernel entry at 0x100000 or 0xC0100000).
+
+# Useful commands for debugging:
+#   info registers          - Show all registers
+#   x/10i $pc               - Disassemble next 10 instructions
+#   x/32xb 0x7C00           - Examine boot sector bytes
+#   set disassembly-flavor intel  - Use Intel syntax (optional)
+
+# When QEMU hits the isa-debug-exit device (port 0xF4), it will exit.
+# The exit code is in AL register (0 = success, non-zero = failure).
