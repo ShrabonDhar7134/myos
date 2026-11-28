@@ -17,12 +17,44 @@ target remote :1234
 # At boot, the CPU is in 16-bit real mode (BIOS).
 set architecture i8086
 
+# ========================================================================
+# STAGE 1 BOOTLOADER DEBUGGING
+# ========================================================================
 # The boot sector loads at 0x7C00. Set a breakpoint at the entry point.
 break *0x7C00
 
 # Continue to the breakpoint
 continue
 
+# ========================================================================
+# STAGE 1 BREAKPOINTS (set these after first continue hits 0x7C00)
+# ========================================================================
+# After initial breakpoint at 0x7C00, you can set these:
+#
+# break *0x7C1A   # After segment setup, before stack setup
+# break *0x7C25   # After boot_drive saved, before COM1 init
+# break *0x7C3A   # Before INT 10h clear screen
+# break *0x7C50   # Before disk read attempt
+# break *0x7C80   # Before stage 2 magic verification
+# break *0x7C90   # Before jump to stage 2 (ljmp)
+#
+# To examine memory at stage 2 load address:
+#   x/16xb 0x7E00   # Show first 16 bytes at stage 2 load address
+#   x/2x 0x7E00     # Show magic word (should be 0x594D)
+#
+# To inspect the Disk Address Packet (DAP) at dap_buffer:
+#   x/16xb dap_buffer   # DAP structure (16 bytes)
+#   info symbol dap_buffer  # Get address of dap_buffer
+#
+# To print registers and DL (boot drive):
+#   define print_boot_state
+#     info registers
+#     printf "boot_drive = 0x%02x\n", boot_drive
+#     printf "DL = 0x%02x\n", $dl
+#   end
+
+# ========================================================================
+# AFTER STAGE 2: PROTECTED MODE TRANSITION (Experiment 4+)
 # ========================================================================
 # After the boot sector jumps to protected mode (32-bit),
 # you MUST manually switch architecture to i386:
@@ -32,13 +64,19 @@ continue
 # Then set breakpoints at 32-bit addresses:
 #   - Kernel physical entry: 0x00100000 (1 MiB)
 #   - Kernel virtual entry:  0xC0100000 (high half, after paging enabled)
-# ========================================================================
 
+# ========================================================================
 # Useful commands for debugging:
+# ========================================================================
 #   info registers          - Show all registers
 #   x/10i $pc               - Disassemble next 10 instructions
 #   x/32xb 0x7C00           - Examine boot sector bytes
+#   x/16xb 0x7E00           - Examine stage 2 load area
+#   x/16xb dap_buffer       - Examine Disk Address Packet
 
+# ========================================================================
+# ISA-DEBUG-EXIT
+# ========================================================================
 # When QEMU hits the isa-debug-exit device (port 0xF4), it will exit with (value << 1) | 1.
 # Writing 0x10 to port 0xF4 produces host exit status 33 (PASS).
 # Writing 0x11 to port 0xF4 produces host exit status 35 (FAIL).

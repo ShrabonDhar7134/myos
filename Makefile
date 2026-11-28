@@ -63,6 +63,23 @@ SMOKE_BIN  := $(BUILD_DIR)/smoke.bin
 SMOKE_FAIL_SRC := $(BOOT_DIR)/smoke_fail.S
 SMOKE_FAIL_BIN := $(BUILD_DIR)/smoke_fail.bin
 
+# ============================================================
+# Experiment 3: Bootloader
+# ============================================================
+EXP03_STAGE1_SRC  := $(BOOT_DIR)/boot.S
+EXP03_STAGE1_BIN  := $(BUILD_DIR)/boot.bin
+EXP03_STAGE2_SRC  := $(BOOT_DIR)/stage2_stub.S
+EXP03_STAGE2_BIN  := $(BUILD_DIR)/stage2.bin
+
+# Production image (no TEST_BUILD)
+EXP03_IMAGE       := $(BUILD_DIR)/myos.img
+
+# Test images (with TEST_BUILD for debug exit)
+EXP03_TEST_IMAGE       := $(BUILD_DIR)/myos_test.img
+EXP03_NOSTAGE2_IMAGE   := $(BUILD_DIR)/myos_nostage2.img
+EXP03_BADMAGIC_IMAGE   := $(BUILD_DIR)/myos_badmagic.img
+EXP03_TRUNCATED_IMAGE  := $(BUILD_DIR)/myos_truncated.img
+
 # Default target
 .PHONY: all
 all: image
@@ -77,23 +94,22 @@ $(BUILD_DIR):
 define BUILD_BOOT_SECTOR
 	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
 	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o
-	@size=$$(stat -c%s $@); \
-	if [ $$size -ne 512 ]; then \
-		echo "Error: Boot sector $@ is $$size bytes, expected 512"; \
-		exit 1; \
-	fi
-	@sig=$$(od -An -tx1 -j 510 -N 2 $@ | tr -d ' \n'); \
-	if [ "$$sig" != "55aa" ]; then \
-		echo "Error: Boot signature in $@ is 0x$$sig, expected 0x55aa"; \
-		exit 1; \
-	fi
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 endef
 
-# Build positive smoke boot sector
+# Build helper for stage 2 (linked at 0x7E00, no boot signature check)
+define BUILD_STAGE2
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o
+	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
+endef
+
+# ============================================================
+# Smoke test (Experiment 1-2) - kept for compatibility
+# ============================================================
 $(SMOKE_BIN): $(SMOKE_SRC) | $(BUILD_DIR)
 	$(call BUILD_BOOT_SECTOR)
 
-# Build negative smoke boot sector
 $(SMOKE_FAIL_BIN): $(SMOKE_FAIL_SRC) | $(BUILD_DIR)
 	$(call BUILD_BOOT_SECTOR)
 
@@ -113,11 +129,82 @@ $(IMAGE_FAIL): $(SMOKE_FAIL_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(SMOKE_FAIL_BIN) of=$@ conv=notrunc status=none
 
-# Run QEMU with serial stdio and logging
+# ============================================================
+# Experiment 3: Bootloader build targets
+# ============================================================
+
+# Build stage 1 (boot sector at 0x7C00, with boot signature)
+$(EXP03_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
+	$(call BUILD_BOOT_SECTOR)
+
+# Build stage 2 (at 0x7E00, with STAGE2_MAGIC)
+$(EXP03_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
+	$(call BUILD_STAGE2)
+
+# Production image: stage 1 at LBA 0, stage 2 at LBA 1, padded to 1.44MB
+.PHONY: exp03-image
+exp03-image: $(EXP03_IMAGE)
+
+$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(EXP03_STAGE1_BIN) of=$@ conv=notrunc status=none
+	dd if=$(EXP03_STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+
+# Test images (built with TEST_BUILD for debug exit)
+# Positive test: normal stage 1 + stage 2
+$(EXP03_TEST_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
+	dd if=$(BUILD_DIR)/stage2_test.bin of=$@ seek=1 conv=notrunc status=none
+
+# Negative test: no stage 2 (zeros after stage 1)
+$(EXP03_NOSTAGE2_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
+
+# Negative test: stage 2 with bad magic (modify magic to 0x0000)
+$(EXP03_BADMAGIC_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o
+	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
+	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
+	dd if=$(BUILD_DIR)/stage2_bad.bin of=$@ seek=1 conv=notrunc status=none
+
+# Negative test: truncated image (only 1 sector = stage 1 only, no room for stage 2)
+$(EXP03_TRUNCATED_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	dd if=/dev/zero of=$@ bs=512 count=1 status=none
+	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
+
+# ============================================================
+# Run targets
+# ============================================================
+
+# Run QEMU with serial stdio and logging (uses smoke image by default)
 .PHONY: run
 run: $(IMAGE)
 	$(QEMU) \
 		-drive format=raw,file=$(IMAGE) \
+		-serial stdio \
+		-no-reboot \
+		-no-shutdown \
+		-d int,cpu_reset \
+		-D $(QEMU_LOG)
+
+# Run Experiment 3 production image
+.PHONY: exp03-run
+exp03-run: $(EXP03_IMAGE)
+	$(QEMU) \
+		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
 		-no-shutdown \
@@ -137,9 +224,9 @@ run-headless: $(IMAGE)
 
 # Run QEMU paused for GDB attachment
 .PHONY: debug
-debug: $(IMAGE)
+debug: $(EXP03_IMAGE)
 	$(QEMU) \
-		-drive format=raw,file=$(IMAGE) \
+		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
 		-no-shutdown \
@@ -152,15 +239,20 @@ debug: $(IMAGE)
 gdb:
 	$(GDB) -x $(SCRIPTS_DIR)/gdb-init
 
+# ============================================================
+# Test targets
+# ============================================================
+
 # Run smoke test (headless, checks serial log and exit code)
-# Exports QEMU and DEBUG_EXIT_PORT for the test script
-# Does NOT redirect check-env.sh output on failure
 .PHONY: test
-test: $(IMAGE) $(IMAGE_FAIL)
+test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_TRUNCATED_IMAGE)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
+	@echo "=== Running smoke tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE) 33
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE_FAIL) 35
+	@echo "=== Running exp03 tests ==="
+	@bash $(TESTS_DIR)/boot/exp03.sh
 
 # Lint C sources (fails on warnings when sources exist)
 .PHONY: lint
@@ -192,12 +284,14 @@ clean:
 help:
 	@echo "MyOS Build Targets:"
 	@echo "  make all          - Build everything (default: image)"
-	@echo "  make image        - Create build/os.img (positive test)"
-	@echo "  make image-fail   - Create build/os_fail.img (negative test)"
-	@echo "  make run          - QEMU with serial stdio"
+	@echo "  make image        - Create build/os.img (smoke test)"
+	@echo "  make image-fail   - Create build/os_fail.img (negative smoke test)"
+	@echo "  make exp03-image  - Create build/myos.img (exp03 production)"
+	@echo "  make run          - QEMU with serial stdio (smoke image)"
+	@echo "  make exp03-run    - QEMU with serial stdio (exp03 production)"
 	@echo "  make run-headless - QEMU headless with serial log + debug exit"
 	@echo "  make debug        - QEMU paused for GDB (attach with: gdb -x scripts/gdb-init)"
 	@echo "  make gdb          - Run gdb from repo root with scripts/gdb-init"
-	@echo "  make test         - Run smoke tests (positive PASS, negative FAIL)"
+	@echo "  make test         - Run all tests (smoke + exp03)"
 	@echo "  make lint         - cppcheck + clang-tidy on C sources"
 	@echo "  make clean        - Remove build/"

@@ -320,3 +320,56 @@ Non-experiment tags like `baseline-*` are allowed alongside the official exp tag
 
 ## References
 - AGENTS.md (Process Rules)
+
+---
+
+## ADR-008: Stage-1 Bootloader Design Choices
+
+## Status
+Accepted
+
+## Context
+Experiment 3 requires a minimal 16-bit real-mode bootloader that loads a stage 2 from disk. Several design choices must be made that affect the code structure, testing approach, and future extensibility.
+
+## Decision
+1. **Single-sector read**: Stage 1 reads exactly one sector (512 bytes) from LBA 1 into 0x7E00. This is the minimal viable stage 2 size and keeps the bootloader simple. Stage 2 itself is a throwaway stub (replaced in Exp 4).
+
+2. **Serial + screen output**: The bootloader writes to both the VGA text buffer (INT 10h AH=0x0E) and COM1 serial port (0x3F8). Serial enables headless CI testing; screen provides visible feedback during manual `make run`.
+
+3. **TEST_BUILD gating**: Debug-exit codes (0x10=PASS, 0x11=FAIL) are only compiled when `-DTEST_BUILD` is defined. Production images contain no debug-exit code and halt on failure. This ensures the production bootloader has no test scaffolding.
+
+4. **LBA first, CHS fallback**: Try INT 13h extensions (AH=0x41/0x42) for LBA reads. If unsupported (CF=1), fall back to CHS (AH=0x02). This works on all BIOSes from ~1994 onward.
+
+5. **Retry with reset**: Disk reads retry up to 3 times with a disk reset (AH=0x00) between attempts. This handles transient errors without complex timeout logic.
+
+5. **Stage 2 magic validation**: Stage 2 must begin with magic 0x594D ('M','Y' little-endian). This catches missing/corrupted stage 2 before jumping to it.
+
+6. **Boot drive passed in DL**: Stage 1 saves BIOS-provided DL (boot drive) and passes it to stage 2 in DL. Stage 2 saves it before any BIOS calls.
+
+## Consequences
+### Positive
+- Minimal, auditable bootloader (~380/510 bytes used).
+- Works on both floppy (CHS) and hard disk (LBA).
+- Headless testable via serial + isa-debug-exit.
+- Clean separation between test and production builds.
+- Strong foundation for Exp 4 (protected mode transition).
+
+### Negative
+- Single-sector stage 2 limits future growth (but it's a throwaway).
+- No A20 enable, no GDT, no protected mode — all deferred to Exp 4.
+- CHS fallback only works for first ~8 GB of disk.
+
+### Neutral
+- AT&T syntax only (per ADR-003).
+- Shared constants in boot/boot.inc (per ADR-005).
+
+## Alternatives Considered
+- **Load multiple sectors for stage 2**: Rejected — adds BIOS parameter block parsing, exceeds 510-byte budget.
+- **ELF loading in stage 1**: Rejected — too complex for 510 bytes; deferred to Exp 4 kernel loader.
+- **UEFI boot**: Rejected — lab curriculum specifies BIOS boot.
+- **No CHS fallback**: Rejected — breaks on older BIOSes / VM configurations.
+
+## References
+- boot/boot.S
+- boot/stage2_stub.S
+- docs/EXP03-BOOTLOADER.md
