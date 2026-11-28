@@ -82,6 +82,14 @@ EXP03_STAGE2_STUB_BIN := $(BUILD_DIR)/stage2_stub.bin
 STAGE2_SRC        := $(BOOT_DIR)/stage2.S
 STAGE2_BIN        := $(BUILD_DIR)/stage2.bin
 
+# Kernel build paths (defined before stage2 prerequisite expansion)
+KERNEL_MAX_SECTORS := 512
+KERNEL_MAX_BYTES   := 262144
+KERNEL_LDS         := $(KERNEL_DIR)/linker.ld
+KERNEL_ELF         := $(BUILD_DIR)/kernel.elf
+KERNEL_BIN         := $(BUILD_DIR)/kernel.bin
+KERNEL_SIZE_INC    := $(BUILD_DIR)/kernel_size.inc
+
 # Production image (no TEST_BUILD, real stage1 + real stage2)
 EXP03_IMAGE       := $(BUILD_DIR)/myos.img
 
@@ -100,7 +108,7 @@ EXP04_A20_FAIL_IMAGE   := $(BUILD_DIR)/myos_exp04_a20_fail.img
 
 # Default target
 .PHONY: all
-all: image
+all: $(EXP03_IMAGE)
 
 # Ensure build directory exists and initialize build log
 $(BUILD_DIR):
@@ -172,15 +180,17 @@ $(EXP03_STAGE2_STUB_BIN): $(EXP03_STAGE2_STUB_SRC) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $@ $(BUILD_DIR)/stage2_stub.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2_stub
 
-# Production image: stage 1 at LBA 0, real stage 2 at LBA 1..16, padded to 1.44MB
-.PHONY: exp03-image exp04-image
+# Production image: stage 1 at LBA 0, real stage 2 at LBA 1..16, kernel at LBA 17.., padded to 1.44MB
+.PHONY: exp03-image exp04-image exp04b-image
 exp03-image: $(EXP03_IMAGE)
 exp04-image: $(EXP03_IMAGE)
+exp04b-image: $(EXP03_IMAGE)
 
-$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(STAGE2_BIN) | $(BUILD_DIR)
+$(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(EXP03_STAGE1_BIN) of=$@ conv=notrunc status=none
 	dd if=$(STAGE2_BIN) of=$@ seek=1 conv=notrunc status=none
+	dd if=$(KERNEL_BIN) of=$@ seek=17 conv=notrunc status=none
 
 # Test images (built with TEST_BUILD for debug exit)
 # Positive test: normal stage 1 + stage 2 stub (exp03 regression)
@@ -287,12 +297,6 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 # ============================================================
 # Kernel Build (Experiment 4b)
 # ============================================================
-KERNEL_MAX_SECTORS := 512
-KERNEL_MAX_BYTES   := 262144
-KERNEL_LDS         := $(KERNEL_DIR)/linker.ld
-KERNEL_ELF         := $(BUILD_DIR)/kernel.elf
-KERNEL_BIN         := $(BUILD_DIR)/kernel.bin
-KERNEL_SIZE_INC    := $(BUILD_DIR)/kernel_size.inc
 
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
@@ -360,10 +364,11 @@ kernel-skeleton: $(KERNEL_LIB_OBJS)
 # Run targets
 # ============================================================
 
-# Run QEMU with serial stdio (Exp 3 production image)
+# Run QEMU with serial stdio (production image: stage1 + stage2 + kernel)
 .PHONY: run
 run: $(EXP03_IMAGE)
 	$(QEMU) \
+		-m 128M \
 		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
@@ -397,6 +402,7 @@ run-headless: $(EXP03_IMAGE)
 .PHONY: debug
 debug: $(EXP03_IMAGE)
 	$(QEMU) \
+		-m 128M \
 		-drive format=raw,file=$(EXP03_IMAGE) \
 		-serial stdio \
 		-no-reboot \
