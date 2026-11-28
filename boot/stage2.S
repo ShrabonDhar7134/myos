@@ -75,7 +75,12 @@ e820_ok:
     movw $msg_e820_ok, %si
     call rm_puts
 
-    /* 4. Check A20; enable if disabled */
+    /* 4. Optional test hook (TEST_BUILD only): disable A20 before testing */
+#if defined(TEST_BUILD) && defined(TEST_DISABLE_A20)
+    call test_disable_a20
+#endif
+
+    /* Check A20; enable if disabled */
     call enable_a20
     cmpw $0, %ax
     je a20_fail_path
@@ -362,6 +367,22 @@ a20_restore:
     popw %bx
     popf
     ret
+
+#if defined(TEST_BUILD) && defined(TEST_DISABLE_A20)
+/* ============================================================
+ * TEST_DISABLE_A20: Disable A20 via port 0x92 (TEST_BUILD only)
+ * Clears bit 1 (A20) and ensures bit 0 (fast reset) is 0, preserving bits 2..7.
+ * Register contract:
+ *   Input:  none
+ *   Output: none
+ *   Clobbers: AX
+ * ============================================================ */
+test_disable_a20:
+    inb $PORT_FAST_A20, %al
+    andb $0xFC, %al
+    outb %al, $PORT_FAST_A20
+    ret
+#endif
 
 /* ============================================================
  * ENABLE_A20: Check A20 and enable via BIOS / Fast A20 / KBC
