@@ -16,6 +16,10 @@
 #define STAGE2_LOAD_OFF 0x7E00
 #define STAGE2_ENTRY_OFF 0x7E02  /* After 2-byte magic */
 #define STAGE2_MAGIC 0x594D       /* 'M','Y' little-endian */
+#define STAGE2_SECTORS 16        /* 16 * 512 = 8 KiB (0x7E00..0x9DFF) */
+#if STAGE2_SECTORS > 17
+#error "STAGE2_SECTORS must be <= 17 so CHS floppy read stays within one track"
+#endif
 
 /* BIOS interrupts */
 #define INT_VIDEO 0x10

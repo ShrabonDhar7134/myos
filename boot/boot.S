@@ -344,7 +344,7 @@ read_lba:
     /* Build DAP at dap_buffer */
     movb $DAP_SIZE, dap_buffer       /* Packet size (16 bytes) */
     movb $DAP_RESERVED, dap_buffer+1 /* Reserved */
-    movw $1, dap_buffer+2            /* Sector count = 1 */
+    movw $STAGE2_SECTORS, dap_buffer+2 /* Sector count = STAGE2_SECTORS */
     movw $STAGE2_LOAD_OFF, dap_buffer+4  /* Offset = 0x7E00 */
     movw $STAGE2_LOAD_SEG, dap_buffer+6  /* Segment = 0x0000 */
     /* LBA = 1 (64-bit, little-endian) */
@@ -368,7 +368,7 @@ read_lba:
  * ============================================================ */
 read_chs:
     movb $INT_DISK_READ_CHS, %ah    /* AH=0x02 Read sectors */
-    movb $1, %al                    /* AL=1 sector */
+    movb $STAGE2_SECTORS, %al       /* AL=STAGE2_SECTORS sectors */
     movb $0, %ch                    /* CH=0 cylinder low */
     movb $2, %cl                    /* CL=2 sector (1-based, bits 0-5) */
     movb $0, %dh                    /* DH=0 head */
