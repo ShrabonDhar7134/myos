@@ -45,19 +45,21 @@ Per ADR-005:
 
 ## Planned Memory Map (32-bit, 4 GiB)
 
-### Real-mode PHYSICAL map (current, before paging)
+### Physical Map (Current: Experiment 4a — Real Mode & Flat Protected Mode)
 
 | Range | Use | Notes |
 |-------|-----|-------|
-| 0x00000000 – 0x000003FF | IVT (Interrupt Vector Table) | 1 KiB |
+| 0x00000000 – 0x000003FF | IVT (Interrupt Vector Table) | 1 KiB (unused in PM until IDT) |
 | 0x00000400 – 0x000004FF | BDA (BIOS Data Area) | 256 bytes |
-| 0x00000500 – 0x00007BFF | Free conventional memory | Stack, buffers (≈30 KiB) |
+| 0x00000500 – 0x00000B0F | BootInfo (`struct myos_bootinfo`) | Magic `0x4F594D42`, `boot_drive`, E820 count + 64×24 B entries |
+| 0x00000B10 – 0x00007BFF | Free conventional memory | Real-mode stack (`SP=0x7C00` grows down) |
 | 0x00007C00 – 0x00007DFF | Boot sector (stage 1) | 512 bytes, loaded by BIOS |
-| 0x00007E00 – 0x0009FBFF | Free conventional memory | Stage 2, buffers (≈600 KiB) |
+| 0x00007E00 – 0x00009DFF | Stage 2 bootloader | 16 sectors (`8 KiB`), magic `'MY'` at `0x7E00` |
+| 0x00009E00 – 0x0009FBFF | Free conventional memory | Protected-mode stack (`ESP=0x90000` grows down) |
 | 0x0009FC00 – 0x0009FFFF | EBDA (Extended BIOS Data Area) | 1 KiB, reserved |
-| 0x000A0000 – 0x000BFFFF | Video memory | VGA text/graphics buffers |
+| 0x000A0000 – 0x000BFFFF | Video memory | VGA text buffer at `0xB8000` |
 | 0x000C0000 – 0x000FFFFF | ROMs / BIOS | Option ROMs, system BIOS |
-| 0x00100000+ | Extended memory | Kernel physical load address at 0x00100000 (1 MiB) |
+| 0x00100000+ | Extended memory | Kernel physical load address at `0x00100000` (1 MiB) |
 
 ### Planned 32-bit VIRTUAL map (after paging enable, Exp 13)
 
@@ -70,7 +72,7 @@ Per ADR-005:
 **Page size**: 4 KiB (0x1000).
 **Kernel stack**: Per-CPU, 16 KiB, guarded by non-present page.
 
-**Current state**: Real-mode physical map exists now. Virtual map is planned for Exp 13 (paging).
+**Current state**: Experiment 4a establishes 32-bit flat protected mode (`BootInfo` at `0x0500`, Stage 2 at `0x7E00..0x9DFF`, PM stack `ESP=0x90000`). Virtual map is planned for Exp 13 (paging).
 
 ## Hardware Abstraction Layer (HAL) Plan
 
