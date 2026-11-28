@@ -250,3 +250,73 @@ All empty directories kept with `.gitkeep`.
 ## References
 - ARCHITECTURE.md
 - Linux kernel source layout
+
+---
+
+## ADR-006: Include Convention
+
+## Status
+Accepted
+
+## Context
+The project has multiple include directories with different purposes. A clear convention is needed for how each component includes headers to avoid confusion and ensure proper isolation.
+
+## Decision
+Include paths and conventions:
+- **Shared ABI headers** (in `include/myos/`): included as `<myos/xxx.h>` with `-Iinclude` in compiler flags. Used by both kernel and userland.
+- **Kernel-private headers** (in `kernel/include/`): included as `"xxx.h"` or `"subdir/xxx.h"` with `-Ikernel -Ikernel/include` in compiler flags. Kernel code uses these.
+- **Architecture-specific headers** (in `kernel/arch/x86/`): included as `"arch/xxx.h"` with `-Ikernel` in compiler flags.
+- **Userland headers** (in `user/include/`): included as `"xxx.h"` with `-Iuser/include` in compiler flags. Userland code uses these plus `<myos/...>`.
+
+CFLAGS must include: `-Ikernel -Ikernel/include -Iinclude -Iuser/include`
+cppcheck and clang-tidy must use the same include paths.
+
+## Consequences
+### Positive
+- Clear separation: shared ABI vs kernel-private vs userland headers.
+- No accidental inclusion of kernel internals from userland.
+- Predictable include paths.
+
+### Negative
+- More `-I` flags to maintain.
+
+### Neutral
+- Standard practice in OS kernels (Linux, BSDs).
+
+## Alternatives Considered
+- **Single include/ with subdirs**: Rejected — no clear kernel/user boundary.
+- **Kernel headers in shared**: Rejected — leaks implementation details.
+
+## References
+- ARCHITECTURE.md
+- Makefile CFLAGS
+
+---
+
+## ADR-007: Non-Experiment Tags
+
+## Status
+Accepted
+
+## Context
+The project uses official experiment tags (exp01-intro through exp14-filesystem). Additional tags may be needed for baselines, releases, or other milestones that don't correspond to lab experiments.
+
+## Decision
+Non-experiment tags like `baseline-*` are allowed alongside the official exp tags. They follow the format `baseline-X.Y` for versioned baselines. These tags are not part of the lab evaluation but serve as project milestones.
+
+## Consequences
+### Positive
+- Clear distinction between lab experiments and project milestones.
+- Allows versioned baselines for reproducibility.
+
+### Negative
+- None significant.
+
+### Neutral
+- Must document the naming convention.
+
+## Alternatives Considered
+- **Only exp tags**: Rejected — too restrictive for project management.
+
+## References
+- AGENTS.md (Process Rules)

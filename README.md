@@ -54,7 +54,7 @@ build/          # Build output (gitignored)
 - [ROADMAP](docs/ROADMAP.md) — Phases A–H, 14 experiments
 - [ARCHITECTURE](docs/ARCHITECTURE.md) — Layered diagram, memory map, HAL
 - [THREAT_MODEL](docs/THREAT_MODEL.md) — Assets, attackers, mitigations
-- [DECISIONS](docs/DECISIONS.md) — ADR-001 (x86/QEMU), ADR-002 (C/GAS), ADR-003 (AT&T syntax), ADR-004 (experiment tags), ADR-005 (directory layout)
+- [DECISIONS](docs/DECISIONS.md) — ADR-001 (x86/QEMU), ADR-002 (C/GAS), ADR-003 (AT&T syntax), ADR-004 (experiment tags), ADR-005 (directory layout), ADR-006 (include convention), ADR-007 (non-experiment tags)
 - [SYSCALLS](docs/SYSCALLS.md) — Syscall table and i386 ABI
 
 ## Current Phase

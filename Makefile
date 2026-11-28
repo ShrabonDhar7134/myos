@@ -72,9 +72,10 @@ $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
 # Build helper: compile .S -> .o -> binary with ld --oformat binary
+# Assemble through C preprocessor to inject DEBUG_EXIT_PORT
 # Verify: exactly 512 bytes AND bytes 510-511 == 0x55 0xAA
 define BUILD_BOOT_SECTOR
-	$(AS) $(ASFLAGS) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -o $(BUILD_DIR)/$(notdir $(basename $@)).o $<
 	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/$(notdir $(basename $@)).o
 	@size=$$(stat -c%s $@); \
 	if [ $$size -ne 512 ]; then \
@@ -156,6 +157,7 @@ gdb:
 # Does NOT redirect check-env.sh output on failure
 .PHONY: test
 test: $(IMAGE) $(IMAGE_FAIL)
+	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE) 33
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE_FAIL) 35
@@ -163,15 +165,19 @@ test: $(IMAGE) $(IMAGE_FAIL)
 # Lint C sources (fails on warnings when sources exist)
 .PHONY: lint
 lint:
+	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@if find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null | grep -q .; then \
-		$(CPPCHECK) --enable=all --std=c11 --suppress=missingIncludeSystem \
-			-Ikernel/include -Iinclude -Iuser/include -Iboot \
+		command -v $(CPPCHECK) >/dev/null 2>&1 || { echo "ERROR: cppcheck not found but C sources exist"; exit 1; }; \
+		command -v $(CLANG_TIDY) >/dev/null 2>&1 || { echo "ERROR: clang-tidy not found but C sources exist"; exit 1; }; \
+		$(CPPCHECK) --error-exitcode=1 --enable=warning,style,performance,portability --inline-suppr \
+			--std=c11 \
+			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot \
 			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR); \
 		$(CLANG_TIDY) -checks='-*,bugprone-*,clang-analyzer-*,cert-*,misc-*' \
 			-warnings-as-errors='*' \
 			$(shell find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null) \
 			-- -m32 -std=c11 -ffreestanding -nostdlib \
-			-Ikernel/include -Iinclude -Iuser/include -Iboot; \
+			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot; \
 	else \
 		echo "No C sources to lint"; \
 	fi

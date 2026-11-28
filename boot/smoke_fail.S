@@ -1,7 +1,8 @@
 /*
  * MyOS Smoke Test Boot Sector (negative test)
- * 512 bytes, writes marker 'M' to COM1 (0x3F8), exits via isa-debug-exit (0xF4) with value 0x11
+ * 512 bytes, writes marker 'M' to COM1 (0x3F8), exits via isa-debug-exit with value 0x11
  * Expected QEMU exit status: (0x11 << 1) | 1 = 35 (FAIL)
+ * DEBUG_EXIT_PORT is injected via -DDEBUG_EXIT_PORT from Makefile
  */
 
 .code16
@@ -56,9 +57,9 @@ _start:
     testb $0x40, %al       /* TEMT bit */
     jz 2b
 
-/* Exit QEMU via isa-debug-exit (port 0xF4) with value 0x11 (failure) */
+/* Exit QEMU via isa-debug-exit (port DEBUG_EXIT_PORT) with value 0x11 (failure) */
 /* QEMU exit status = (value << 1) | 1 = (0x11 << 1) | 1 = 0x23 = 35 */
-    movw $0x00F4, %dx
+    movw $DEBUG_EXIT_PORT, %dx
     movb $0x11, %al
     outb %al, %dx
 

@@ -10,6 +10,86 @@
 - **Preserved registers**: All other registers preserved across the syscall
 - **64-bit values**: Passed as pairs of 32-bit registers (low in first, high in second) or via pointer to a user-space struct
 
+## Type Widths (ABI)
+
+All types defined in `<myos/types.h>` (shared ABI header):
+
+| Type | Width | Notes |
+|------|-------|-------|
+| `int8_t`, `uint8_t` | 8 | |
+| `int16_t`, `uint16_t` | 16 | |
+| `int32_t`, `uint32_t` | 32 | |
+| `int64_t`, `uint64_t` | 64 | |
+| `size_t`, `ssize_t` | 32 | 32-bit in i386 ABI |
+| `off_t` | 64 | 64-bit file offsets |
+| `time_t` | 64 | 64-bit seconds |
+| `cap_t` | 32 | Opaque capability handle |
+| `port_t` | 32 | Port/endpoint identifier |
+| `fd_t` | 32 | File descriptor |
+| `pid_t` | 32 | Process ID |
+| `clockid_t` | 32 | Clock identifier |
+
+## Struct Layouts (ABI)
+
+### `struct timespec` (16 bytes)
+```c
+struct timespec {
+    int64_t  tv_sec;   /* seconds */
+    int32_t  tv_nsec;  /* nanoseconds [0, 1e9) */
+    int32_t  __pad;    /* explicit padding for 16-byte alignment */
+};
+```
+_Static_assert(sizeof(struct timespec) == 16)_
+
+### `struct stat` (88 bytes)
+```c
+struct stat {
+    uint32_t st_dev;
+    uint32_t st_ino;
+    uint32_t st_mode;
+    uint32_t st_nlink;
+    uint32_t st_uid;
+    uint32_t st_gid;
+    uint32_t st_rdev;
+    int64_t  st_size;
+    int32_t  st_blksize;
+    int32_t  st_blocks;
+    int64_t  st_atime;
+    int32_t  __pad1;
+    int64_t  st_mtime;
+    int32_t  __pad2;
+    int64_t  st_ctime;
+    int32_t  __pad3;
+    int32_t  __unused[2];
+};
+```
+_Static_assert(sizeof(struct stat) == 88)_
+
+### `struct rusage` (160 bytes)
+```c
+struct rusage {
+    struct timespec ru_utime;
+    struct timespec ru_stime;
+    int64_t ru_maxrss;
+    int64_t ru_ixrss;
+    int64_t ru_idrss;
+    int64_t ru_isrss;
+    int64_t ru_minflt;
+    int64_t ru_majflt;
+    int64_t ru_nswap;
+    int64_t ru_inblock;
+    int64_t ru_oublock;
+    int64_t ru_msgsnd;
+    int64_t ru_msgrcv;
+    int64_t ru_nsignals;
+    int64_t ru_nvcsw;
+    int64_t ru_nivcsw;
+};
+```
+_Static_assert(sizeof(struct rusage) == 160)_
+
+## Syscall Table
+
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
 | 0 | sys_exit | int code | never | none | planned |

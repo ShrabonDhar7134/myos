@@ -49,7 +49,7 @@ Per ADR-005:
 
 | Range | Use | Notes |
 |-------|-----|-------|
-| 0x00000000 – 0x000003FF | IVT (Interrupt Vector Table) | 1 KiB, identity-mapped |
+| 0x00000000 – 0x000003FF | IVT (Interrupt Vector Table) | 1 KiB |
 | 0x00000400 – 0x000004FF | BDA (BIOS Data Area) | 256 bytes |
 | 0x00000500 – 0x00007BFF | Free conventional memory | Stack, buffers (≈30 KiB) |
 | 0x00007C00 – 0x00007DFF | Boot sector (stage 1) | 512 bytes, loaded by BIOS |

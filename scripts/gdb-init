@@ -38,7 +38,6 @@ continue
 #   info registers          - Show all registers
 #   x/10i $pc               - Disassemble next 10 instructions
 #   x/32xb 0x7C00           - Examine boot sector bytes
-#   set disassembly-flavor intel  - Use Intel syntax (optional)
 
 # When QEMU hits the isa-debug-exit device (port 0xF4), it will exit with (value << 1) | 1.
 # Writing 0x10 to port 0xF4 produces host exit status 33 (PASS).

@@ -38,7 +38,12 @@ echo
 for tool in "${REQUIRED_TOOLS[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
         # Avoid SIGPIPE from head -1 under pipefail: use process substitution
-        IFS= read -r version < <("$tool" --version 2>/dev/null) || version="unknown"
+        if [ "$tool" = "xxd" ]; then
+            # xxd --version prints to stderr, just say "present"
+            version="present"
+        else
+            IFS= read -r version < <("$tool" --version 2>/dev/null) || version="unknown"
+        fi
         printf "${GREEN}✓${NC} %-20s %s\n" "$tool" "$version"
     else
         printf "${RED}✗${NC} %-20s ${RED}MISSING (required)${NC}\n" "$tool"
@@ -63,6 +68,8 @@ echo "Freestanding toolchain probe:"
 probe_src='void _start(void){for(;;);}'
 if printf '%s' "$probe_src" | gcc -m32 -x c -std=c11 -ffreestanding -nostdlib \
     -fno-pic -fno-pie -fno-stack-protector -fcf-protection=none \
+    -fno-asynchronous-unwind-tables -mgeneral-regs-only \
+    -U_FORTIFY_SOURCE \
     -no-pie -Wl,-m,elf_i386 -static -o /dev/null - 2>/dev/null; then
     printf "${GREEN}✓${NC} %-20s %s\n" "freestanding probe" "compile+link OK"
 else
