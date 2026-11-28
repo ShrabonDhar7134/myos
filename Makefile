@@ -10,8 +10,9 @@ GDB     ?= gdb
 CPPCHECK ?= cppcheck
 CLANG_TIDY ?= clang-tidy
 
-# Architecture flags
-ARCH     := i386
+# Architecture flags & include paths (per ADR-006)
+ARCH            := i386
+KERNEL_INCLUDES := -Ikernel -Ikernel/include -Iinclude -Iuser/include
 
 # CFLAGS with explanations for each flag (Ubuntu 24.04 GCC 13 defaults)
 # -m32                  : Generate 32-bit code
@@ -31,6 +32,7 @@ CFLAGS   := -m32 -std=c11 -ffreestanding -nostdlib -fno-pic -fno-pie \
             -fno-stack-protector -fcf-protection=none \
             -fno-asynchronous-unwind-tables -mgeneral-regs-only \
             -U_FORTIFY_SOURCE -Wall -Wextra -Werror -O2 -g
+KERNEL_CFLAGS := $(CFLAGS) $(KERNEL_INCLUDES)
 
 ASFLAGS  := --32
 
@@ -279,6 +281,31 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(EXP04_STAGE1_TEST_BIN) of=$@ conv=notrunc status=none
 	dd if=$(EXP04_STAGE2_A20F_BIN) of=$@ seek=1 conv=notrunc status=none
+
+# ============================================================
+# Kernel Build Skeleton (Experiment 4b)
+# ============================================================
+KERNEL_MAX_SECTORS := 512
+KERNEL_MAX_BYTES   := 262144
+KERNEL_LDS         := $(KERNEL_DIR)/linker.ld
+KERNEL_ELF         := $(BUILD_DIR)/kernel.elf
+KERNEL_BIN         := $(BUILD_DIR)/kernel.bin
+KERNEL_SIZE_INC    := $(BUILD_DIR)/kernel_size.inc
+
+KERNEL_LIB_OBJS    := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
+
+# string.c and compiler_support.c MUST disable tree-loop-distribute-patterns so GCC
+# cannot rewrite their byte loops into recursive calls to memcpy/memset/memmove/memcmp.
+$(BUILD_DIR)/kernel/lib/string.o: $(KERNEL_DIR)/lib/string.c $(KERNEL_DIR)/include/kstring.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(BUILD_DIR)/kernel/lib/compiler_support.o: $(KERNEL_DIR)/lib/compiler_support.c $(KERNEL_DIR)/include/kstring.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+.PHONY: kernel-skeleton
+kernel-skeleton: $(KERNEL_LIB_OBJS)
 
 # ============================================================
 # Run targets
