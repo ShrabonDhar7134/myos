@@ -98,7 +98,7 @@ start_real:
     movw $0x55AA, %bx
     movb $INT_DISK_EXT, %ah
     movb boot_drive, %dl
-    int $INT_DISK
+    BIOS_INT13
     jc use_chs
     /* Extensions supported */
     movb $1, use_lba
@@ -142,7 +142,7 @@ read_failed_retry:
     /* Reset disk controller (AH=0x00) */
     movb $INT_DISK_RESET, %ah
     movb boot_drive, %dl
-    int $INT_DISK
+    BIOS_INT13
     jmp try_read
 
 read_failed:
@@ -355,7 +355,7 @@ read_lba:
     movb $INT_DISK_READ_EXT, %ah
     movw $dap_buffer, %si
     movb boot_drive, %dl
-    int $INT_DISK
+    BIOS_INT13
     ret
 
 /* ============================================================
@@ -376,7 +376,7 @@ read_chs:
     movw $STAGE2_LOAD_SEG, %bx      /* ES:BX = destination */
     movw %bx, %es
     movw $STAGE2_LOAD_OFF, %bx
-    int $INT_DISK
+    BIOS_INT13
     ret
 
 /* ============================================================

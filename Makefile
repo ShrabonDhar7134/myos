@@ -188,14 +188,13 @@ $(EXP03_TRUNCATED_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
 	dd if=/dev/zero of=$@ bs=512 count=1 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
-# Retry test image (forced disk error, 10 sectors with stage 2 at LBA 1)
+# Retry test image (forced disk error via TEST_FORCE_DISK_ERROR, 10 sectors with stage 2 at LBA 1)
 EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
 EXP03_RETRY_STAGE2_BIN := $(BUILD_DIR)/stage2_retry.bin
 
 $(EXP03_RETRY_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_retry.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_retry.unpatched.bin $(BUILD_DIR)/boot_retry.o
-	$(SCRIPTS_DIR)/force_disk_error.py $(BUILD_DIR)/boot_retry.unpatched.bin $@
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_FORCE_DISK_ERROR -o $(BUILD_DIR)/boot_retry.o $(EXP03_STAGE1_SRC)
+	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_retry.o
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
 $(EXP03_RETRY_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)

@@ -25,6 +25,13 @@
 #define INT_DISK_RESET 0x00
 #define INT_DISK_READ_CHS 0x02
 
+/* Test hook for INT 13h disk services */
+#ifdef TEST_FORCE_DISK_ERROR
+#define BIOS_INT13 movb $0x20, %ah; stc
+#else
+#define BIOS_INT13 int $0x13
+#endif
+
 /* Video modes */
 #define VIDEO_MODE_TEXT 0x03
 #define VIDEO_TELETYPE 0x0E
