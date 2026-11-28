@@ -1,7 +1,7 @@
 #!/bin/bash
 # MyOS Experiment 3 Bootloader Tests
-# Runs QEMU headless with TEST_BUILD images, checks serial output and exit status
-# Golden files in tests/boot/golden/ contain exact expected serial output (with \r\n)
+# Runs QEMU headless with TEST_BUILD images, checks serial output byte-for-byte
+# against golden files in tests/boot/golden/ using cmp, and verifies exit status (33 or 35).
 
 set -euo pipefail
 
@@ -20,9 +20,6 @@ NC='\033[0m'
 # Expected exit codes (from isa-debug-exit: (value << 1) | 1)
 # 0x10 -> 33 = PASS
 # 0x11 -> 35 = FAIL
-# 124 = timeout
-# 137 = killed
-
 PASS_EXIT=33
 FAIL_EXIT=35
 
@@ -33,11 +30,17 @@ run_test() {
     local test_name="$1"
     local image="$2"
     local expected_exit="$3"
-    local expect_drive="$4"
-    local drive_type="${5:-hdd}"  # hdd or fda
+    local drive_type="${4:-hdd}"  # hdd or fda
     local golden_file="${GOLDEN_DIR}/${test_name}.txt"
 
     echo -n "Test: $test_name ... "
+
+    # Only exit status 33 (PASS) or 35 (FAIL) are accepted; never 124/137
+    if [ "$expected_exit" -ne "$PASS_EXIT" ] && [ "$expected_exit" -ne "$FAIL_EXIT" ]; then
+        echo -e "${RED}FAIL${NC} (invalid expected_exit=$expected_exit; only 33 or 35 allowed)"
+        failed=$((failed + 1))
+        return
+    fi
 
     if [ ! -f "$image" ]; then
         echo -e "${RED}FAIL${NC} (image not found: $image)"
@@ -75,7 +78,7 @@ run_test() {
     local qemu_rc=$?
     set -e
 
-    # Check exit code
+    # Check exit code (must be exact 33 or 35; 124/137 timeouts always fail)
     if [ "$qemu_rc" -ne "$expected_exit" ]; then
         echo -e "${RED}FAIL${NC} (exit=$qemu_rc, expected=$expected_exit)"
         if [ -s "$qemu_err" ]; then
@@ -93,7 +96,7 @@ run_test() {
         return
     fi
 
-    # Check serial log matches golden file exactly (byte-exact)
+    # Check serial log matches golden file byte-for-byte
     if ! cmp -s "$serial_log" "$golden_file"; then
         echo -e "${RED}FAIL${NC} (serial output mismatch)"
         echo "  Expected (golden):"
@@ -104,17 +107,6 @@ run_test() {
         diff -u <(xxd "$golden_file") <(xxd "$serial_log") | sed 's/^/    /' || true
         failed=$((failed + 1))
         return
-    fi
-
-    # Verify boot drive if specified
-    if [ -n "$expect_drive" ]; then
-        if ! grep -Fq "Boot drv: 0x$expect_drive" "$serial_log"; then
-            echo -e "${RED}FAIL${NC} (boot drive mismatch, expected 0x$expect_drive)"
-            echo "  Serial output:"
-            cat "$serial_log" | sed 's/^/  /'
-            failed=$((failed + 1))
-            return
-        fi
     fi
 
     echo -e "${GREEN}PASS${NC}"
@@ -128,42 +120,32 @@ echo
 run_test "hdd_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
-    "80" \
     "hdd"
 
 # Test 2: Floppy boot (drive 0x00 - BIOS standard for floppy A:)
 run_test "floppy_boot" \
     "$BUILD_DIR/myos_test.img" \
     "$PASS_EXIT" \
-    "00" \
     "fda"
 
 # Test 3: Missing stage 2 (zeros after stage 1)
 run_test "missing_stage2" \
     "$BUILD_DIR/myos_nostage2.img" \
     "$FAIL_EXIT" \
-    "" \
     "hdd"
 
 # Test 4: Bad magic in stage 2
 run_test "bad_magic" \
     "$BUILD_DIR/myos_badmagic.img" \
     "$FAIL_EXIT" \
-    "" \
     "hdd"
 
-# Test 5: Forced disk error retry test (patches INT 13h to force errors)
-# Verifies exactly 3 retry dots are printed before disk error
-# Uses drive 0x80 (first HDD) with forced error to trigger retry logic
-run_test "retry_test" \
+# Test 5: Forced disk error retry test (-DTEST_FORCE_DISK_ERROR)
+# Verifies exactly 3 retry dots (one per read attempt) and "Disk err: 0x20"
+run_test "retry_fail" \
     "$BUILD_DIR/myos_retry.img" \
     "$FAIL_EXIT" \
-    "80" \
-    "hdd" \
-    "MyOS v0.1" \
-    "Boot drv: 0x80" \
-    "Disk err: 0x" \
-    "..."
+    "hdd"
 
 echo
 echo "=== Summary ==="
