@@ -156,35 +156,35 @@ $(EXP03_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
 # Test images (built with TEST_BUILD for debug exit)
 # Positive test: normal stage 1 + stage 2
 $(EXP03_TEST_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_BIN) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_test.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_test.bin $(BUILD_DIR)/stage2_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 	dd if=$(BUILD_DIR)/stage2_test.bin of=$@ seek=1 conv=notrunc status=none
 
 # Negative test: no stage 2 (zeros after stage 1)
 $(EXP03_NOSTAGE2_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
 # Negative test: stage 2 with bad magic (modify magic to 0x0000)
 $(EXP03_BADMAGIC_IMAGE): $(EXP03_STAGE1_BIN) $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DBAD_MAGIC -o $(BUILD_DIR)/stage2_bad.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_bad.bin $(BUILD_DIR)/stage2_bad.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=2880 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 	dd if=$(BUILD_DIR)/stage2_bad.bin of=$@ seek=1 conv=notrunc status=none
 
 # Negative test: truncated image (only 1 sector = stage 1 only, no room for stage 2)
 $(EXP03_TRUNCATED_IMAGE): $(EXP03_STAGE1_BIN) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/boot_test.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $(BUILD_DIR)/boot_test.bin $(BUILD_DIR)/boot_test.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	dd if=/dev/zero of=$@ bs=512 count=1 status=none
 	dd if=$(BUILD_DIR)/boot_test.bin of=$@ conv=notrunc status=none
 
@@ -193,13 +193,13 @@ EXP03_RETRY_STAGE1_BIN := $(BUILD_DIR)/boot_retry.bin
 EXP03_RETRY_STAGE2_BIN := $(BUILD_DIR)/stage2_retry.bin
 
 $(EXP03_RETRY_STAGE1_BIN): $(EXP03_STAGE1_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_FORCE_DISK_ERROR -o $(BUILD_DIR)/boot_retry.o $(EXP03_STAGE1_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_retry.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_FORCE_DISK_ERROR -o $(BUILD_DIR)/boot_retry.o $(EXP03_STAGE1_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7C00 -o $@ $(BUILD_DIR)/boot_retry.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ boot
 
 $(EXP03_RETRY_STAGE2_BIN): $(EXP03_STAGE2_SRC) | $(BUILD_DIR)
-	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_retry.o $(EXP03_STAGE2_SRC)
-	$(LD) -m elf_i386 --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_retry.bin $(BUILD_DIR)/stage2_retry.o
+	$(CC) -m32 -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -o $(BUILD_DIR)/stage2_retry.o $(EXP03_STAGE2_SRC) 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(LD) $(LDFLAGS) --oformat binary -Ttext 0x7E00 -e _stage2_start -o $(BUILD_DIR)/stage2_retry.bin $(BUILD_DIR)/stage2_retry.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 	$(SCRIPTS_DIR)/check-boot-sector.sh $@ stage2
 
 EXP03_RETRY_IMAGE := $(BUILD_DIR)/myos_retry.img
@@ -277,10 +277,10 @@ test: $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/smoke.sh $(IMAGE_FAIL) 35
 	@echo "=== Running exp03 tests ==="
 	@bash $(TESTS_DIR)/boot/exp03.sh
-	@# Check for warnings in the build log
-	@if grep -qi "warning" $(BUILD_DIR)/build.log 2>/dev/null; then \
-		echo "ERROR: Build produced warnings"; \
-		grep -i "warning" $(BUILD_DIR)/build.log; \
+	@# Check for warnings or errors in the build log
+	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
+		echo "ERROR: Build produced warnings or errors"; \
+		grep -iE "warning:|error:" $(BUILD_DIR)/build.log; \
 		exit 1; \
 	fi
 
