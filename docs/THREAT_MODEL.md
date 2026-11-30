@@ -36,19 +36,23 @@
 
 ## Applies to the Current 32-bit i386/QEMU Target
 
-### Malicious User Program & System Call Attack Surface (Experiment 5a+)
-- **Attack surface (`int $0x80`)**: Untrusted callers control `EAX` (syscall number), `EBX..EBP` (arguments), pointers (`buf`), and sizes (`len`). Without strict mediation, a malicious caller can trigger out-of-bounds dispatch table reads, **confused deputy** memory disclosure (`sys_write` reading kernel memory/secrets), kernel memory corruption, or integer-overflow bypasses (`addr + len` wraparound).
+### Malicious User Program & System Call Attack Surface (Experiment 5a + 5b)
+- **Attack surface (`int $0x80` & ring-3 execution)**: Untrusted ring-3 code controls `EAX` (syscall number), `EBX..EBP` (arguments), segment-relative pointers (`buf`), sizes (`len`), registers, and user stack/instructions. Without strict privilege separation and mediation, a malicious program can execute privileged instructions (`cli`, `outb`), load kernel selectors, read/corrupt kernel memory, spoof interrupts (`int $0x21`), hang the CPU (`jmp .`), or exploit confused-deputy syscall pointers.
 - **Mitigations implemented in Experiment 5a**:
   - **Syscall number bounds check**: `syscall_dispatch()` rejects `num == 0` (`SYS_INVALID`), `num >= SYS_MAX`, or `NULL` handlers with `-ENOSYS` before indexing `s_syscall_table`.
-  - **Strict pointer & length validation (`uaccess_range_ok` / `copy_from_user`)**: Rejects `NULL`, `low >= high`, `addr < UACCESS_LOW`, `addr > UACCESS_HIGH`, and uses `__builtin_add_overflow` (`ksafe_add_uptr`) so `addr + len` wraparound is rejected with `-EFAULT`. No kernel code outside `copy_from_user()` dereferences user pointers.
-  - **Bounded stack staging**: `sys_write()` validates `fd` (`1` or `2` only -> `-EBADF`), caps `len <= MAX_WRITE_LEN` (`4096` -> `-EINVAL`), and copies in `256`-byte chunks via `copy_from_user()` to prevent kernel stack overflow.
-  - **Interrupt gate `IF=0` on entry**: IDT vector `0x80` uses a 32-bit Interrupt Gate so interrupts stay disabled during trapframe setup.
-- **Mitigations pending (Experiments 5b, 6+, 13+)**:
-  - **Privilege separation (Exp 5b)**: Move user callers to ring 3 (`CPL=3`), add TSS `ESP0`, and restrict `UACCESS_LOW..HIGH` to user-mode address segments.
-  - **Page-level isolation & fault-safe copy (Exp 13)**: Enforce user/supervisor PTE bits, W^X (no writable+executable pages), and fault-table recovery on `copy_from_user`/`copy_to_user`.
-  - **Double-fault TSS / guard pages (Hardening)**: Separate stack for `#DF` so kernel stack overflow cannot triple-fault.
-  - **Capability-based syscalls & filtering (Exp 10+)**: No ambient authority; per-process capability allowlists.
-  - **Stack canaries & KASLR** (Phase B): Prevent/detect ROP and randomize kernel layout.
+  - **Overflow-checked pointer & length validation (`uaccess_range_ok`)**: Rejects `NULL`, `low >= high`, out-of-window addresses, and `addr + len` 32-bit wraparound via `__builtin_add_overflow` (`ksafe_add_uptr`). No kernel code outside `copy_from_user()`/`copy_to_user()` dereferences user pointers.
+  - **Bounded stack staging**: `sys_write()` validates `fd` (`1` or `2` only -> `-EBADF`), caps `len <= MAX_WRITE_LEN` (`4096` -> `-EINVAL`), and copies in `256`-byte chunks.
+  - **Interrupt gate `IF=0` on entry**: IDT vector `0x80` uses a 32-bit Interrupt Gate (`DPL=3`) while `0..47` use `DPL=0`.
+- **Mitigations implemented in Experiment 5b**:
+  - **Privilege separation (`CPL=3`) & TSS `esp0`**: User code executes at ring 3 (`USER_CS=0x1B`, `USER_DS=0x23`, `IOPL=0`), cannot execute `cli`/I/O ports (`iomap_base = sizeof(struct tss)` beyond TSS limit), cannot load `DPL=0` selectors or call `DPL=0` IDT gates (`int $0x21`), and transitions onto an isolated 8 KiB `tss_kernel_stack` on traps.
+  - **Segmented 1 MiB sandbox & offset translation (`ADR-013`)**: User segments span `[0x00400000, 0x00500000)` with `[0, 0x1000)` unused as a `NULL` guard; `uaccess_translate()` checks `[USER_CODE_OFFSET, USER_SIZE]` and overflow-checks `USER_BASE + addr` and `lin + len` before `copy_from_user`/`copy_to_user`.
+  - **Sandbox scrubbing**: `user_run()` zeroes the full 1 MiB user region before loading each binary so prior runs cannot leak secrets.
+  - **Fault & CPU-DoS containment**: Ring-3 exceptions print a one-line `USER FAULT` diagnostic and unwind cleanly via `user_exit(0x100 | vector)` instead of panicking the kernel; the 100 Hz PIT watchdog terminates infinite loops after `50` ticks (`0x200`).
+- **Remaining gaps & mitigations pending (Experiments 6+, 13+, Hardening)**:
+  - **Single contiguous region / no paging (Exp 13)**: Segmentation provides one flat 1 MiB region without per-page `R/W/X` protection (`W^X` missing, code and data share the same segment, no read-only `.rodata`, and no unmapped guard page between user data and stack).
+  - **No per-process isolation yet (Exp 6–9, 13)**: Single active user sandbox; concurrent processes with separate page directories and PCBs arrive later.
+  - **Double-fault (`#DF`) runs on the current kernel stack (Hardening)**: Kernel stack overflow still triple-faults until guard pages and a separate `#DF` TSS/task gate are added.
+  - **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Stack canaries / KASLR (Phase B)**.
 
 ### Malicious Disk Image
 - **Signed boot chain**: Stage-1 verifies stage-2, stage-2 verifies kernel (Phase B)
