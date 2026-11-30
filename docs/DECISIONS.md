@@ -484,3 +484,39 @@ Experiment 4b and Experiment 5a enabled `bugprone-*` checks in `clang-tidy` with
 - `.clang-tidy`
 - `Makefile`
 - `docs/LINT-SUPPRESSIONS.md`
+
+---
+
+## ADR-013: User-Mode Sandbox by Segmentation (Until Paging in Experiment 13)
+
+## Status
+Accepted (Temporary until Experiment 13 paging)
+
+## Context
+Experiment 5b requires executing untrusted user programs at ring 3 (`CPL=3`) and containing faults, privileged instructions, bad syscall pointers, and infinite loops without corrupting the kernel. Paging (`CR0.PG`) is deferred to Experiment 13.
+
+## Decision
+Use x86 32-bit segmentation in the kernel GDT to isolate user code, data, and stack within a dedicated 1 MiB physical window:
+- **User segment base (`USER_BASE`)**: `0x00400000` (4 MiB physical, well above the kernel at 1 MiB and the Exp 5a test window at 2–3 MiB).
+- **User segment size (`USER_SIZE`)**: `0x00100000` (1 MiB). With byte granularity (`G=0`) and `limit = 0xFFFFF`, valid byte offsets inside user segments are `[0x00000000, 0x000FFFFF]`.
+- **Segment-relative user addresses**: All user pointers and `EIP`/`ESP` values are **offsets** within the `USER_BASE` segment, not flat physical addresses.
+- **Null-guard page (`USER_CODE_OFFSET`)**: `0x00001000` (4 KiB). Leaving `[0, 0x1000)` unused ensures offset `0` (`NULL`) never refers to valid user code or data, and the syscall layer explicitly rejects `NULL`.
+- **Image size cap (`USER_MAX_IMAGE`)**: `0x00080000` (512 KiB), keeping loaded program code/data well below the user stack area.
+- **User stack top (`USER_STACK_TOP`)**: `USER_SIZE - 16` (`0x000FFFF0`, 16-byte aligned near the top of the 1 MiB sandbox).
+
+## Consequences
+### Positive
+- Hardware-enforced memory bounds at ring 3 without enabling paging yet: any user read, write, jump, or stack access at offset `>= 0x100000` (or straddling `0xFFFFF`) triggers `#GP(0)` / `#SS(0)`.
+- `NULL` pointers are cleanly distinguishable from valid user offsets.
+- Zeroes before loading each user image prevent information disclosure across sequential runs.
+
+### Negative / Limitations
+- **No per-page protection**: no W^X (`CS` and `DS` cover the same 1 MiB region), no read-only `.rodata`, and no guard page between stack and heap/data.
+- **One contiguous region**: code, data, and stack share the same `USER_BASE..USER_BASE+USER_SIZE` physical window.
+- **Single active user sandbox**: multiple concurrent address spaces require paging (Experiment 13).
+
+## References
+- `include/myos/usermode.h`
+- `kernel/arch/x86/gdt.c`
+- `kernel/core/user.c`
+- Intel SDM Vol. 3A, Chapter 3 (Protected-Mode Memory Management)

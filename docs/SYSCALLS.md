@@ -88,7 +88,7 @@ struct rusage {
 ```
 _Static_assert(sizeof(struct rusage) == 160)_
 
-## Syscall Table (Experiment 5a ABI)
+## Syscall Table (Experiment 5a/5b ABI)
 
 Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 
@@ -96,19 +96,19 @@ Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 |--------|------|------|--------|--------|--------|
 | 0 | `SYS_INVALID` (reserved) | — | `-ENOSYS` | `-ENOSYS` | implemented |
 | 1 | `sys_write` (`SYS_WRITE`) | `int fd, const void *buf, size_t len` | `ssize_t` bytes written | `-EBADF`, `-EFAULT`, `-EINVAL` | implemented |
-| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel) | none | implemented |
+| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel/single user) | none | implemented |
 | 3 | `sys_ticks` (`SYS_TICKS`) | `void` | `uint32_t` PIT ticks since boot | none | implemented |
+| 4 | `sys_exit` (`SYS_EXIT`) | `int status` | never (exits user context with `status & 0xFF`) | none | implemented |
 
 Constants:
 - `SYSCALL_VECTOR = 0x80`
-- `SYS_MAX = 4`
+- `SYS_MAX = 5`
 - `MAX_WRITE_LEN = 4096`
 
 ## Future Planned Syscalls (Experiments 6–14)
 
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
-| (TBD) | sys_exit | int code | never | none | planned |
 | (TBD) | sys_fork | void | pid_t / 0 / -err | CAP_PROC_FORK | planned |
 | (TBD) | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
 | (TBD) | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |
