@@ -116,6 +116,9 @@ EXP04B_PANIC_IMAGE     := $(BUILD_DIR)/myos_exp04b_panic.img
 EXP05A_DIVZERO_IMAGE   := $(BUILD_DIR)/myos_exp05a_divzero.img
 EXP05A_GP_IMAGE        := $(BUILD_DIR)/myos_exp05a_gp.img
 
+# Exp05b test images (hostile user-mode isolation suite)
+EXP05B_SUITE_IMAGE     := $(BUILD_DIR)/myos_exp05b_suite.img
+
 # Default target
 .PHONY: all
 all: $(EXP03_IMAGE)
@@ -636,6 +639,12 @@ endef
 
 $(eval $(call EXP05A_KERNEL_RULES,divzero,-DTEST_BUILD -DTEST_TRIGGER_DIVZERO))
 $(eval $(call EXP05A_KERNEL_RULES,gp,-DTEST_BUILD -DTEST_TRIGGER_GP))
+$(eval $(call EXP05A_KERNEL_RULES,user_suite,-DTEST_BUILD -DTEST_USER_SUITE))
+
+$(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
+
+$(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
+	cp $< $@
 
 .PHONY: kernel kernel-skeleton
 kernel: $(KERNEL_ELF) $(KERNEL_BIN) $(KERNEL_SIZE_INC)
