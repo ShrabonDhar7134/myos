@@ -12,8 +12,10 @@
 #include "arch/x86/trapframe.h"
 #include "pit.h"
 #include "uaccess.h"
+#include "user.h"
 #include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
 #include <myos/syscall.h>
+#include <myos/usermode.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -86,11 +88,20 @@ static int32_t sys_ticks_handler(const struct syscall_args *args)
     return (int32_t)pit_ticks();
 }
 
+static int32_t sys_exit_handler(const struct syscall_args *args)
+{
+    if (!user_is_running()) {
+        return -EPERM; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+    }
+    user_exit(user_status_encode_exit((int)args->arg[0]));
+}
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_INVALID] = {NULL, 0U, "invalid"},
     [SYS_WRITE]   = {sys_write_handler, 3U, "write"},
     [SYS_GETPID]  = {sys_getpid_handler, 0U, "getpid"},
-    [SYS_TICKS]   = {sys_ticks_handler, 0U, "ticks"}
+    [SYS_TICKS]   = {sys_ticks_handler, 0U, "ticks"},
+    [SYS_EXIT]    = {sys_exit_handler, 1U, "exit"}
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)

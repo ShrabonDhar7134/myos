@@ -8,7 +8,9 @@
 #ifndef MYOS_ARCH_X86_GDT_H
 #define MYOS_ARCH_X86_GDT_H
 
+#ifndef __ASSEMBLER__
 #include <stdint.h>
+#endif
 
 #define GDT_ENTRY_COUNT        6U
 
@@ -35,6 +37,8 @@
 #define GDT_FLAGS_32_4K        0xC0U  /* G=1 (4 KiB), D/B=1 (32-bit), L=0, AVL=0 */
 #define GDT_FLAGS_32_BYTE      0x40U  /* G=0 (byte),  D/B=1 (32-bit), L=0, AVL=0 */
 #define GDT_FLAGS_TSS          0x00U  /* G=0 (byte),  0, 0, AVL=0 */
+
+#ifndef __ASSEMBLER__
 
 struct __attribute__((packed)) gdt_entry {
     uint16_t limit_low;
@@ -63,5 +67,7 @@ struct gdt_desc {
 void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc);
 void gdt_set_tss(uint32_t base, uint32_t limit);
 void gdt_init(void);
+
+#endif /* __ASSEMBLER__ */
 
 #endif /* MYOS_ARCH_X86_GDT_H */

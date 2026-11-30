@@ -309,10 +309,12 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 # ============================================================
 
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
-                   $(KERNEL_DIR)/arch/x86/isr.S
+                   $(KERNEL_DIR)/arch/x86/isr.S \
+                   $(KERNEL_DIR)/arch/x86/usermode.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
                    $(KERNEL_DIR)/core/exception.c \
+                   $(KERNEL_DIR)/core/user.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
                    $(KERNEL_DIR)/arch/x86/gdt.c \
                    $(KERNEL_DIR)/arch/x86/tss.c \
@@ -331,9 +333,11 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
 KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
+                   $(BUILD_DIR)/kernel/arch/x86/usermode.o \
                    $(BUILD_DIR)/kernel/core/main.o \
                    $(BUILD_DIR)/kernel/core/panic.o \
                    $(BUILD_DIR)/kernel/core/exception.o \
+                   $(BUILD_DIR)/kernel/core/user.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt.o \
                    $(BUILD_DIR)/kernel/arch/x86/tss.o \
