@@ -88,6 +88,14 @@ static inline bool ksafe_mul_size(size_t a, size_t b, size_t *out)
     return __builtin_mul_overflow(a, b, out);
 }
 
+static inline bool ksafe_add_uptr(uintptr_t a, size_t b, uintptr_t *out)
+{
+    if (out == NULL) {
+        return true;
+    }
+    return __builtin_add_overflow(a, b, out);
+}
+
 static inline int kmemcpy_checked(void *dst, size_t dst_size,
                                   const void *src, size_t n)
 {

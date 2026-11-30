@@ -8,6 +8,8 @@
 #include "vga.h"
 #include <stdint.h>
 
+#define HAL_EFLAGS_IF 0x00000200U
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- x86 outb hardware instruction requires (port, val)
 void hal_outb(uint16_t port, uint8_t val)
 {
@@ -26,6 +28,40 @@ __attribute__((noreturn)) void hal_halt(void)
     for (;;) {
         __asm__ volatile("cli; hlt");
     }
+}
+
+void hal_irq_enable(void)
+{
+    __asm__ volatile("sti" : : : "memory");
+}
+
+void hal_irq_disable(void)
+{
+    __asm__ volatile("cli" : : : "memory");
+}
+
+uint32_t hal_irq_save(void)
+{
+    uint32_t flags = 0U;
+    __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+void hal_irq_restore(uint32_t flags)
+{
+    /* Restore only the IF bit state from saved EFLAGS. */
+    if ((flags & HAL_EFLAGS_IF) != 0U) {
+        hal_irq_enable();
+    } else {
+        hal_irq_disable();
+    }
+}
+
+void hal_wait_for_interrupt(void)
+{
+    /* sti enables interrupts after the following instruction (hlt), making the
+     * enable+sleep transition atomic so an IRQ cannot race before hlt. */
+    __asm__ volatile("sti; hlt" : : : "memory");
 }
 
 void hal_serial_init(void)

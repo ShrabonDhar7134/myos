@@ -88,35 +88,50 @@ struct rusage {
 ```
 _Static_assert(sizeof(struct rusage) == 160)_
 
-## Syscall Table
+## Syscall Table (Experiment 5a ABI)
+
+Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
+
+| Number | Name | Args | Return | Errors | Status |
+|--------|------|------|--------|--------|--------|
+| 0 | `SYS_INVALID` (reserved) | — | `-ENOSYS` | `-ENOSYS` | implemented |
+| 1 | `sys_write` (`SYS_WRITE`) | `int fd, const void *buf, size_t len` | `ssize_t` bytes written | `-EBADF`, `-EFAULT`, `-EINVAL` | implemented |
+| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel) | none | implemented |
+| 3 | `sys_ticks` (`SYS_TICKS`) | `void` | `uint32_t` PIT ticks since boot | none | implemented |
+
+Constants:
+- `SYSCALL_VECTOR = 0x80`
+- `SYS_MAX = 4`
+- `MAX_WRITE_LEN = 4096`
+
+## Future Planned Syscalls (Experiments 6–14)
 
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
-| 0 | sys_exit | int code | never | none | planned |
-| 1 | sys_fork | void | pid_t / 0 / -err | CAP_PROC_FORK | planned |
-| 2 | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
-| 3 | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |
-| 4 | sys_yield | void | 0 | none | planned |
-| 5 | sys_cap_create | cap_type_t type, uint32_t rights, uint32_t param1, uint32_t param2 | cap_t / -err | CAP_CAP_CREATE | planned |
-| 6 | sys_cap_invoke | cap_t cap, uint32_t op, void *args, size_t arglen | int / -err | (cap-dependent) | planned |
-| 7 | sys_cap_delete | cap_t cap | int / -err | CAP_CAP_DELETE | planned |
-| 8 | sys_ipc_send | port_t port, const void *msg, size_t len, cap_t *caps, uint32_t ncap | int / -err | CAP_IPC_SEND | planned |
-| 9 | sys_ipc_recv | port_t port, void *buf, size_t len, cap_t *caps, uint32_t *ncap | ssize_t / -err | CAP_IPC_RECV | planned |
-| 10 | sys_ipc_reply | port_t port, const void *msg, size_t len | int / -err | CAP_IPC_REPLY | planned |
-| 11 | sys_mem_map | void *addr, size_t len, int prot, int flags, int fd, off_t off | void * / -err | CAP_MEM_MAP | planned |
-| 12 | sys_mem_unmap | void *addr, size_t len | int / -err | CAP_MEM_UNMAP | planned |
-| 13 | sys_mem_protect | void *addr, size_t len, int prot | int / -err | CAP_MEM_PROTECT | planned |
-| 14 | sys_fs_open | const char *path, int flags, mode_t mode | fd_t / -err | CAP_FS_OPEN | planned |
-| 15 | sys_fs_close | fd_t fd | int / -err | CAP_FS_CLOSE | planned |
-| 16 | sys_fs_read | fd_t fd, void *buf, size_t count | ssize_t / -err | CAP_FS_READ | planned |
-| 17 | sys_fs_write | fd_t fd, const void *buf, size_t count | ssize_t / -err | CAP_FS_WRITE | planned |
-| 18 | sys_fs_lseek | fd_t fd, off_t offset, int whence | off_t / -err | CAP_FS_LSEEK | planned |
-| 19 | sys_fs_stat | const char *path, struct stat *buf | int / -err | CAP_FS_STAT | planned |
-| 20 | sys_fs_mkdir | const char *path, mode_t mode | int / -err | CAP_FS_MKDIR | planned |
-| 21 | sys_fs_unlink | const char *path | int / -err | CAP_FS_UNLINK | planned |
-| 22 | sys_time_get | clockid_t clk, struct timespec *ts | int / -err | CAP_TIME_GET | planned |
-| 23 | sys_time_set | clockid_t clk, const struct timespec *ts | int / -err | CAP_TIME_SET | planned |
-| 24 | sys_debug_log | const char *fmt, ... | int / -err | CAP_DEBUG_LOG | planned |
+| (TBD) | sys_exit | int code | never | none | planned |
+| (TBD) | sys_fork | void | pid_t / 0 / -err | CAP_PROC_FORK | planned |
+| (TBD) | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
+| (TBD) | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |
+| (TBD) | sys_yield | void | 0 | none | planned |
+| (TBD) | sys_cap_create | cap_type_t type, uint32_t rights, uint32_t param1, uint32_t param2 | cap_t / -err | CAP_CAP_CREATE | planned |
+| (TBD) | sys_cap_invoke | cap_t cap, uint32_t op, void *args, size_t arglen | int / -err | (cap-dependent) | planned |
+| (TBD) | sys_cap_delete | cap_t cap | int / -err | CAP_CAP_DELETE | planned |
+| (TBD) | sys_ipc_send | port_t port, const void *msg, size_t len, cap_t *caps, uint32_t ncap | int / -err | CAP_IPC_SEND | planned |
+| (TBD) | sys_ipc_recv | port_t port, void *buf, size_t len, cap_t *caps, uint32_t *ncap | ssize_t / -err | CAP_IPC_RECV | planned |
+| (TBD) | sys_ipc_reply | port_t port, const void *msg, size_t len | int / -err | CAP_IPC_REPLY | planned |
+| (TBD) | sys_mem_map | void *addr, size_t len, int prot, int flags, int fd, off_t off | void * / -err | CAP_MEM_MAP | planned |
+| (TBD) | sys_mem_unmap | void *addr, size_t len | int / -err | CAP_MEM_UNMAP | planned |
+| (TBD) | sys_mem_protect | void *addr, size_t len, int prot | int / -err | CAP_MEM_PROTECT | planned |
+| (TBD) | sys_fs_open | const char *path, int flags, mode_t mode | fd_t / -err | CAP_FS_OPEN | planned |
+| (TBD) | sys_fs_close | fd_t fd | int / -err | CAP_FS_CLOSE | planned |
+| (TBD) | sys_fs_read | fd_t fd, void *buf, size_t count | ssize_t / -err | CAP_FS_READ | planned |
+| (TBD) | sys_fs_lseek | fd_t fd, off_t offset, int whence | off_t / -err | CAP_FS_LSEEK | planned |
+| (TBD) | sys_fs_stat | const char *path, struct stat *buf | int / -err | CAP_FS_STAT | planned |
+| (TBD) | sys_fs_mkdir | const char *path, mode_t mode | int / -err | CAP_FS_MKDIR | planned |
+| (TBD) | sys_fs_unlink | const char *path | int / -err | CAP_FS_UNLINK | planned |
+| (TBD) | sys_time_get | clockid_t clk, struct timespec *ts | int / -err | CAP_TIME_GET | planned |
+| (TBD) | sys_time_set | clockid_t clk, const struct timespec *ts | int / -err | CAP_TIME_SET | planned |
+| (TBD) | sys_debug_log | const char *fmt, ... | int / -err | CAP_DEBUG_LOG | planned |
 
 **Notes:**
 - Syscall numbers are fixed for ABI stability; new syscalls append.

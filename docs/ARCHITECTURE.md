@@ -25,13 +25,13 @@
 
 | Module | Responsibility |
 |--------|----------------|
-| `kernel/core` | Entry point, panic, logging, early init, CPU feature detection |
+| `kernel/core` | Entry point, panic, exception handler, logging, early init, CPU feature detection |
 | `kernel/mm` | Physical allocator (buddy), virtual memory (paging), kernel heap, slab allocator |
 | `kernel/proc` | Task struct, scheduler (CFS-like), context switch, signals, fork/exec |
 | `kernel/ipc` | Message ports, capabilities, endpoint rights, notification events |
 | `kernel/sync` | Spinlocks, mutexes, rwlocks, condition variables, semaphores, RCU |
 | `kernel/fs` | VFS, ramfs, tarfs, ext2 (later), block device layer |
-| `kernel/drivers` | Serial (UART 16550), timer (PIT/HPET), keyboard (PS/2), framebuffer, PCI, storage |
+| `kernel/drivers` | Serial (UART 16550), timer (PIT/HPET), interrupt controller (8259A PIC), VGA, PCI, storage |
 | `kernel/syscall` | Syscall dispatch, argument validation, user memory access helpers |
 
 ## Directory Layout
@@ -45,7 +45,7 @@ Per ADR-005:
 
 ## Planned Memory Map (32-bit, 4 GiB)
 
-### Physical Map (Current: Experiment 4b — 32-bit Flat Kernel at 1 MiB)
+### Physical Map (Current: Experiment 5a — 32-bit Flat Kernel at 1 MiB + Syscall Test Window)
 
 | Range | Use | Notes |
 |-------|-----|-------|
@@ -60,7 +60,8 @@ Per ADR-005:
 | 0x0009FC00 – 0x0009FFFF | EBDA (Extended BIOS Data Area) | 1 KiB, reserved |
 | 0x000A0000 – 0x000BFFFF | Video memory | VGA text buffer at `0xB8000` |
 | 0x000C0000 – 0x000FFFFF | ROMs / BIOS | Option ROMs, system BIOS |
-| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, `k_bootinfo`, `s_gdt` in `.bss` |
+| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, `k_bootinfo`, `s_gdt`, `s_idt` in `.bss` |
+| 0x00200000 – 0x00300000 | Exp 5a `uaccess` test window (`1 MiB`) | Temporary allowed region `[UACCESS_LOW, UACCESS_HIGH]` for ring-0 `int 0x80` tests until Exp 5b user segments |
 
 ### Planned 32-bit VIRTUAL map (after paging enable, Exp 13)
 
@@ -73,7 +74,7 @@ Per ADR-005:
 **Page size**: 4 KiB (0x1000).
 **Kernel stack**: Per-CPU, 16 KiB (`.bss` `kernel_stack` in Exp 4b; guarded by non-present page after paging).
 
-**Current state**: Experiment 4b loads the freestanding C11 kernel at `0x00100000` via Stage 2's `0x10000` bounce buffer, switches to a 16 KiB `.bss` kernel stack, preserves `BootInfo` in `k_bootinfo`, installs a kernel-owned GDT (`CS=0x08`, `DS=0x10`), initializes VGA + COM1 serial consoles (`kprintf`/`kpanic`), and halts cleanly. Virtual map is planned for Exp 13 (paging).
+**Current state**: Experiment 5a extends the flat 1 MiB kernel with a 256-entry IDT (`49` active interrupt gates), macro-generated ISR stubs and `struct trapframe`, CPU exception handling with register dump and `#GP`/`#PF` decoding, remapped 8259A PICs (`0x20`/`0x28`), a `100 Hz` 8254 PIT tick, and an `int $0x80` system call dispatcher (`sys_write`, `sys_getpid`, `sys_ticks`) backed by overflow-safe `uaccess_range_ok()` and `copy_from_user()`. Ring 3 user mode and virtual mapping remain planned for Exp 5b and Exp 13.
 
 ## Hardware Abstraction Layer (HAL) Plan
 

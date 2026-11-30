@@ -15,6 +15,12 @@ void hal_outb(uint16_t port, uint8_t val);
 uint8_t hal_inb(uint16_t port);
 __attribute__((noreturn)) void hal_halt(void);
 
+void hal_irq_enable(void);
+void hal_irq_disable(void);
+uint32_t hal_irq_save(void);
+void hal_irq_restore(uint32_t flags);
+void hal_wait_for_interrupt(void);
+
 void hal_serial_init(void);
 void hal_serial_putc(char c);
 

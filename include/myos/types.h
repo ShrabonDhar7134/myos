@@ -7,6 +7,7 @@
 #ifndef MYOS_TYPES_H
 #define MYOS_TYPES_H
 
+#include <myos/errno.h>
 #include <stdint.h>
 
 /* Fixed-width integer types */
@@ -55,21 +56,15 @@ typedef uint32_t cap_rights_t;
 /* Clock ID for time syscalls */
 typedef int32_t clockid_t;
 
-/* Errno values (subset, matching Linux i386) */
-#define EPERM        1
-#define ENOENT       2
+/* Additional POSIX errno values (core subset defined in <myos/errno.h>) */
 #define ESRCH        3
 #define EINTR        4
-#define EIO          5
 #define ENXIO        6
 #define E2BIG        7
 #define ENOEXEC      8
-#define EBADF        9
 #define ECHILD      10
 #define EAGAIN      11
-#define ENOMEM      12
 #define EACCES      13
-#define EFAULT      14
 #define ENOTBLK     15
 #define EBUSY       16
 #define EEXIST      17
@@ -77,7 +72,6 @@ typedef int32_t clockid_t;
 #define ENODEV      19
 #define ENOTDIR     20
 #define EISDIR      21
-#define EINVAL      22
 #define ENFILE      23
 #define EMFILE      24
 #define ENOTTY      25
