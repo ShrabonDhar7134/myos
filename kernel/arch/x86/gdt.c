@@ -48,23 +48,6 @@ void gdt_set_tss(uint32_t base, uint32_t limit)
     gdt_encode_entry(&s_gdt[GDT_INDEX_TSS], &tss_desc);
 }
 
-static void gdt_load_and_reload(const struct gdt_ptr *gdtr)
-{
-    __asm__ volatile(
-        "lgdt (%0)\n\t"
-        "movw %1, %%ax\n\t"
-        "movw %%ax, %%ds\n\t"
-        "movw %%ax, %%es\n\t"
-        "movw %%ax, %%fs\n\t"
-        "movw %%ax, %%gs\n\t"
-        "movw %%ax, %%ss\n\t"
-        "ljmp %2, $1f\n\t"
-        "1:\n\t"
-        :
-        : "r"(gdtr), "i"(GDT_KERNEL_DS), "i"(GDT_KERNEL_CS)
-        : "eax", "memory");
-}
-
 void gdt_init(void)
 {
     const struct gdt_desc null_desc = {0U, 0U, 0U, 0U};
@@ -87,5 +70,5 @@ void gdt_init(void)
     s_gdtr.limit = (uint16_t)(sizeof(s_gdt) - 1U);
     s_gdtr.base = (uint32_t)(uintptr_t)&s_gdt[0];
 
-    gdt_load_and_reload(&s_gdtr);
+    gdt_flush(&s_gdtr);
 }

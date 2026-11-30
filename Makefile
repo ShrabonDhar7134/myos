@@ -329,6 +329,8 @@ USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls
 USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES))
 USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES))
 
+.SECONDARY: $(USER_HELLO_ELF) $(USER_EVIL_ELFS)
+
 $(USER_CRT0_OBJ): $(USER_DIR)/libmyos/crt0.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) -m32 $(USER_INCLUDES) -c -x assembler-with-cpp $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -380,6 +382,7 @@ $(USER_EMBED_SUITE_INC): $(USER_EVIL_BINS) | $(BUILD_DIR)
 # ============================================================
 
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
+                   $(KERNEL_DIR)/arch/x86/gdt_flush.S \
                    $(KERNEL_DIR)/arch/x86/isr.S \
                    $(KERNEL_DIR)/arch/x86/usermode.S \
                    $(KERNEL_DIR)/arch/x86/user_images.S
@@ -405,6 +408,7 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
 
 KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
+                   $(BUILD_DIR)/kernel/arch/x86/gdt_flush.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
                    $(BUILD_DIR)/kernel/arch/x86/usermode.o \
                    $(BUILD_DIR)/kernel/arch/x86/user_images.o \
@@ -715,8 +719,11 @@ HOST_CFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recove
 UNIT_DIR    := $(TESTS_DIR)/unit
 UNIT_BUILD  := $(BUILD_DIR)/unit
 UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)/test_ksafe \
-               $(UNIT_BUILD)/test_uaccess $(UNIT_BUILD)/test_syscall_table \
-               $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe
+               $(UNIT_BUILD)/test_uaccess $(UNIT_BUILD)/test_uaccess_translate \
+               $(UNIT_BUILD)/test_syscall_table \
+               $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe \
+               $(UNIT_BUILD)/test_gdt_user $(UNIT_BUILD)/test_tss \
+               $(UNIT_BUILD)/test_user_status
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -734,6 +741,10 @@ $(UNIT_BUILD)/test_uaccess: $(UNIT_DIR)/test_uaccess.c $(KERNEL_DIR)/syscall/uac
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_uaccess_translate: $(UNIT_DIR)/test_uaccess_translate.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 $(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
@@ -746,6 +757,18 @@ $(UNIT_BUILD)/test_trapframe: $(UNIT_DIR)/test_trapframe.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_gdt_user: $(UNIT_DIR)/test_gdt_user.c $(KERNEL_DIR)/arch/x86/gdt.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_tss: $(UNIT_DIR)/test_tss.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_user_status: $(UNIT_DIR)/test_user_status.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -753,17 +776,21 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_string
 	@$(UNIT_BUILD)/test_ksafe
 	@$(UNIT_BUILD)/test_uaccess
+	@$(UNIT_BUILD)/test_uaccess_translate
 	@$(UNIT_BUILD)/test_syscall_table
 	@$(UNIT_BUILD)/test_idt_encode
 	@$(UNIT_BUILD)/test_trapframe
+	@$(UNIT_BUILD)/test_gdt_user
+	@$(UNIT_BUILD)/test_tss
+	@$(UNIT_BUILD)/test_user_status
 
 # ============================================================
 # Test targets
 # ============================================================
 
-# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b)
 .PHONY: test
-test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(USER_EVIL_ELFS)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -777,6 +804,8 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp04b.sh
 	@echo "=== Running exp05a tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05a.sh
+	@echo "=== Running exp05b tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05b.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \
