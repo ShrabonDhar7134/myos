@@ -12,23 +12,23 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* NOLINT: freestanding runtime symbols cannot include hosted <string.h>. */
-void *memcpy(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) */
+/* Freestanding runtime symbols cannot include hosted <string.h>. */
+void *memcpy(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) -- freestanding memcpy cannot include <string.h> */
 {
-    return kmemcpy(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) */
+    return kmemcpy(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) -- clang-tidy attributes freestanding params to <string.h> */
 }
 
-void *memset(void *dst, int val, size_t n) /* NOLINT(misc-include-cleaner) */
+void *memset(void *dst, int val, size_t n) /* NOLINT(misc-include-cleaner) -- freestanding memset cannot include <string.h> */
 {
-    return kmemset(dst, (struct kmem_fill){.byte = (uint8_t)(unsigned int)val, .len = n}); /* NOLINT(misc-include-cleaner) */
+    return kmemset(dst, (struct kmem_fill){.byte = (uint8_t)(unsigned int)val, .len = n}); /* NOLINT(misc-include-cleaner) -- clang-tidy attributes freestanding params to <string.h> */
 }
 
-void *memmove(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) */
+void *memmove(void *dst, const void *src, size_t n) /* NOLINT(misc-include-cleaner) -- freestanding memmove cannot include <string.h> */
 {
-    return kmemmove(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) */
+    return kmemmove(dst, (struct kmem_cregion){.ptr = src, .len = n}); /* NOLINT(misc-include-cleaner) -- clang-tidy attributes freestanding params to <string.h> */
 }
 
-int memcmp(const void *a, const void *b, size_t n) /* NOLINT(misc-include-cleaner) */
+int memcmp(const void *a, const void *b, size_t n) /* NOLINT(misc-include-cleaner) -- freestanding memcmp cannot include <string.h> */
 {
-    return kmemcmp((struct kmem_pair){.a = a, .b = b, .len = n}); /* NOLINT(misc-include-cleaner) */
+    return kmemcmp((struct kmem_pair){.a = a, .b = b, .len = n}); /* NOLINT(misc-include-cleaner) -- clang-tidy attributes freestanding params to <string.h> */
 }
