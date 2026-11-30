@@ -453,3 +453,70 @@ Stage 2 copies raw sectors from LBA 17 directly to `0x100000` and jumps to `0x10
 - Makefile
 - kernel/linker.ld
 - kernel/arch/x86/entry.S
+
+---
+
+## ADR-012: Disable `bugprone-easily-swappable-parameters` Project-Wide in `.clang-tidy`
+
+## Status
+Accepted
+
+## Context
+Experiment 4b and Experiment 5a enabled `bugprone-*` checks in `clang-tidy` with `-warnings-as-errors='*'`. The `bugprone-easily-swappable-parameters` check flags any function taking two or more adjacent parameters of the same or implicitly convertible integer/pointer types — including standard kernel APIs such as `(addr, len, low, high)`, `(port, val)`, `(dst, dst_size, user_src, n)`, and positional syscall register wrappers `(eax, ebx, ecx, edx)`. Satisfying this check previously forced either inline `NOLINTNEXTLINE` suppressions or artificial wrapper structs (`struct kmem_cregion`, `struct kmem_fill`, `struct kmem_pair`) on low-level primitives.
+
+## Decision
+- Add a root `.clang-tidy` configuration disabling **only** `bugprone-easily-swappable-parameters` (`-bugprone-easily-swappable-parameters`) while keeping all other `bugprone-*`, `clang-analyzer-*`, `cert-*`, and `misc-*` checks as errors.
+- Remove inline `NOLINT` suppressions that existed solely for `bugprone-easily-swappable-parameters`.
+- Keep existing wrapper structs as-is (do not churn working Exp 4b code) and rely on explicit host ASan/UBSan unit tests plus typed wrappers where argument confusion is genuinely hazardous.
+- Keep narrow, single-line, check-specific `NOLINT` comments only for real hardware access or freestanding limitations (e.g., `misc-include-cleaner` for `<myos/errno.h>` and compiler runtime `memcpy`/`memset`/`memmove`/`memcmp`), each documented in `docs/LINT-SUPPRESSIONS.md`.
+
+## Consequences
+### Positive
+- Eliminates noisy false positives on `(addr, len, ...)` and hardware `(port, val)` APIs.
+- Avoids future proliferation of awkward wrapper structs or inline suppressions on standard kernel interfaces.
+- Centralizes `clang-tidy` configuration in `.clang-tidy` for both `make lint` and editor tooling.
+
+### Negative
+- The compiler/linter no longer flags adjacent same-typed arguments automatically.
+- Mitigated by clear parameter naming, small functions, and comprehensive host unit tests.
+
+## References
+- `.clang-tidy`
+- `Makefile`
+- `docs/LINT-SUPPRESSIONS.md`
+
+---
+
+## ADR-013: User-Mode Sandbox by Segmentation (Until Paging in Experiment 13)
+
+## Status
+Accepted (Temporary until Experiment 13 paging)
+
+## Context
+Experiment 5b requires executing untrusted user programs at ring 3 (`CPL=3`) and containing faults, privileged instructions, bad syscall pointers, and infinite loops without corrupting the kernel. Paging (`CR0.PG`) is deferred to Experiment 13.
+
+## Decision
+Use x86 32-bit segmentation in the kernel GDT to isolate user code, data, and stack within a dedicated 1 MiB physical window:
+- **User segment base (`USER_BASE`)**: `0x00400000` (4 MiB physical, well above the kernel at 1 MiB and the Exp 5a test window at 2–3 MiB).
+- **User segment size (`USER_SIZE`)**: `0x00100000` (1 MiB). With byte granularity (`G=0`) and `limit = 0xFFFFF`, valid byte offsets inside user segments are `[0x00000000, 0x000FFFFF]`.
+- **Segment-relative user addresses**: All user pointers and `EIP`/`ESP` values are **offsets** within the `USER_BASE` segment, not flat physical addresses.
+- **Null-guard page (`USER_CODE_OFFSET`)**: `0x00001000` (4 KiB). Leaving `[0, 0x1000)` unused ensures offset `0` (`NULL`) never refers to valid user code or data, and the syscall layer explicitly rejects `NULL`.
+- **Image size cap (`USER_MAX_IMAGE`)**: `0x00080000` (512 KiB), keeping loaded program code/data well below the user stack area.
+- **User stack top (`USER_STACK_TOP`)**: `USER_SIZE - 16` (`0x000FFFF0`, 16-byte aligned near the top of the 1 MiB sandbox).
+
+## Consequences
+### Positive
+- Hardware-enforced memory bounds at ring 3 without enabling paging yet: any user read, write, jump, or stack access at offset `>= 0x100000` (or straddling `0xFFFFF`) triggers `#GP(0)` / `#SS(0)`.
+- `NULL` pointers are cleanly distinguishable from valid user offsets.
+- Zeroes before loading each user image prevent information disclosure across sequential runs.
+
+### Negative / Limitations
+- **No per-page protection**: no W^X (`CS` and `DS` cover the same 1 MiB region), no read-only `.rodata`, and no guard page between stack and heap/data.
+- **One contiguous region**: code, data, and stack share the same `USER_BASE..USER_BASE+USER_SIZE` physical window.
+- **Single active user sandbox**: multiple concurrent address spaces require paging (Experiment 13).
+
+## References
+- `include/myos/usermode.h`
+- `kernel/arch/x86/gdt.c`
+- `kernel/core/user.c`
+- Intel SDM Vol. 3A, Chapter 3 (Protected-Mode Memory Management)

@@ -45,7 +45,7 @@ Per ADR-005:
 
 ## Planned Memory Map (32-bit, 4 GiB)
 
-### Physical Map (Current: Experiment 5a — 32-bit Flat Kernel at 1 MiB + Syscall Test Window)
+### Physical Map (Current: Experiment 5b — 32-bit Flat Kernel + Segmented 1 MiB Ring-3 Sandbox)
 
 | Range | Use | Notes |
 |-------|-----|-------|
@@ -60,8 +60,10 @@ Per ADR-005:
 | 0x0009FC00 – 0x0009FFFF | EBDA (Extended BIOS Data Area) | 1 KiB, reserved |
 | 0x000A0000 – 0x000BFFFF | Video memory | VGA text buffer at `0xB8000` |
 | 0x000C0000 – 0x000FFFFF | ROMs / BIOS | Option ROMs, system BIOS |
-| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, `k_bootinfo`, `s_gdt`, `s_idt` in `.bss` |
-| 0x00200000 – 0x00300000 | Exp 5a `uaccess` test window (`1 MiB`) | Temporary allowed region `[UACCESS_LOW, UACCESS_HIGH]` for ring-0 `int 0x80` tests until Exp 5b user segments |
+| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, 8 KiB `tss_kernel_stack`, `s_tss`, `s_gdt` (6 entries), `s_idt`, embedded `hello.bin` |
+| 0x00200000 – 0x002FFFFF | Exp 5a `uaccess` test window (`1 MiB`) | Ring-0 `int 0x80` self-test window (`base=0`, `[0x200000, 0x300000]`) |
+| 0x00300000 – 0x00300FFF | `TEST_USER_SUITE` memory canary (`4 KiB`) | Kernel-side integrity canary verified after hostile user suite |
+| 0x00400000 – 0x004FFFFF | Exp 5b ring-3 user sandbox (`1 MiB`) | `USER_CS`/`USER_DS` (`base=0x00400000`, `limit=0xFFFFF`, `G=0`); `[0..0xFFF]` NULL guard, `0x1000` code (`<= 512 KiB`), `0x0FFFF0` stack top |
 
 ### Planned 32-bit VIRTUAL map (after paging enable, Exp 13)
 
@@ -74,7 +76,7 @@ Per ADR-005:
 **Page size**: 4 KiB (0x1000).
 **Kernel stack**: Per-CPU, 16 KiB (`.bss` `kernel_stack` in Exp 4b; guarded by non-present page after paging).
 
-**Current state**: Experiment 5a extends the flat 1 MiB kernel with a 256-entry IDT (`49` active interrupt gates), macro-generated ISR stubs and `struct trapframe`, CPU exception handling with register dump and `#GP`/`#PF` decoding, remapped 8259A PICs (`0x20`/`0x28`), a `100 Hz` 8254 PIT tick, and an `int $0x80` system call dispatcher (`sys_write`, `sys_getpid`, `sys_ticks`) backed by overflow-safe `uaccess_range_ok()` and `copy_from_user()`. Ring 3 user mode and virtual mapping remain planned for Exp 5b and Exp 13.
+**Current state**: Experiment 5b extends the Experiment 5a interrupt/syscall foundation with a 6-entry GDT (`USER_CS=0x1B`, `USER_DS=0x23`, `TSS=0x28`), a 104-byte TSS backed by an 8 KiB `tss_kernel_stack` and `iomap_base = 104`, ring-3 entry/exit trampolines (`user_run` / `user_exit` via `g_kernel_ctx`), segment-offset `uaccess_translate()` with `struct uspace` (`copy_from_user` / `copy_to_user`), `sys_exit`, a 50-tick PIT watchdog, ring-3 fault containment, and `user/libmyos` + embedded `hello` user binary. Virtual memory / paging and multi-process isolation remain planned for Experiments 6–9 & 13.
 
 ## Hardware Abstraction Layer (HAL) Plan
 

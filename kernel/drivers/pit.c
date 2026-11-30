@@ -13,6 +13,10 @@
 #include "arch/hal.h"
 #include "arch/x86/irq.h"
 #include "arch/x86/trapframe.h"
+#include "kprintf.h"
+#include "pic.h"
+#include "user.h"
+#include <myos/usermode.h>
 #include <stdint.h>
 
 #define PIT_CH0_DATA        0x40U
@@ -22,12 +26,22 @@
 
 volatile uint32_t g_ticks = 0U;
 
-static void pit_irq_handler(struct trapframe *tf)
+static void pit_irq_handler(const struct trapframe *tf)
 {
-    (void)tf;
     const uint32_t next = g_ticks + 1U;
     g_ticks = next;
-    /* EOI is sent by irq_dispatch immediately after this handler returns. */
+
+    /*
+     * Preemptively terminate runaway ring-3 programs (watchdog):
+     * Send EOI BEFORE user_exit() because user_exit() never returns to
+     * irq_dispatch() (leaving IRQ0 masked/in-service would freeze the timer).
+     */
+    if (user_is_running() && ((tf->cs & 3U) == 3U) && (next > user_deadline())) {
+        pic_send_eoi((uint8_t)PIT_IRQ);
+        kprintf("USER KILLED: CPU time limit exceeded\n");
+        user_exit(USER_STATUS_WATCHDOG);
+    }
+    /* Otherwise EOI is sent by irq_dispatch immediately after this handler returns. */
 }
 
 void pit_init(void)

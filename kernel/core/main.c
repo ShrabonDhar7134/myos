@@ -1,6 +1,4 @@
-/*
- * MyOS Kernel Entry C Setup & Self-Tests (Experiments 4b + 5a)
- */
+/* MyOS Kernel Entry C Setup & Self-Tests (Experiments 4b + 5a + 5b) */
 
 #include <myos/bootinfo.h>
 #include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
@@ -11,6 +9,7 @@
 #include "arch/x86/gdt.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/syscall_call.h"
+#include "arch/x86/tss.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -18,6 +17,7 @@
 #include "pic.h"
 #include "pit.h"
 #include "uaccess.h"
+#include "user.h"
 
 #define KIB_SHIFT               10U
 #define HIGH_MEM_BASE           0x00100000ULL
@@ -300,9 +300,22 @@ void kmain(const struct myos_bootinfo *bootinfo)
 
     run_syscall_demo_and_validation();
 
+    tss_init();
+    kprintf("TSS loaded (selector 0x28)\n");
+
+    kprintf("User mode: entering ring 3\n");
+    const int hello_status = user_run(user_hello_image());
+    kprintf("User program exited with status %d\n", hello_status);
+    KASSERT(hello_status == 0);
+
     kprintf("Self-tests: PASS\n");
 
-#if defined(TEST_BUILD) && defined(TEST_TRIGGER_DIVZERO)
+#if defined(TEST_BUILD) && defined(TEST_USER_SUITE)
+    extern void run_user_isolation_suite(void);
+    run_user_isolation_suite();
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_TRIGGER_DIVZERO)
     extern void trigger_divzero_test(void);
     trigger_divzero_test();
 #elif defined(TEST_BUILD) && defined(TEST_TRIGGER_GP)
@@ -317,6 +330,68 @@ void kmain(const struct myos_bootinfo *bootinfo)
     hal_halt();
 #endif
 }
+
+#if defined(TEST_BUILD) && defined(TEST_USER_SUITE)
+#define CANARY_PHYS_ADDR        0x00300000U
+#define CANARY_BYTES            4096U
+#define CANARY_SEED             0xA5U
+
+static uint8_t canary_expected_byte(size_t idx)
+{
+    return (uint8_t)(CANARY_SEED ^ (idx & 0xFFU));
+}
+
+static void init_kernel_canary(void)
+{
+    volatile uint8_t *const canary = (volatile uint8_t *)(uintptr_t)CANARY_PHYS_ADDR;
+    for (size_t i = 0U; i < CANARY_BYTES; i++) {
+        canary[i] = canary_expected_byte(i);
+    }
+}
+
+static void verify_kernel_canary(void)
+{
+    const volatile uint8_t *const canary = (const volatile uint8_t *)(uintptr_t)CANARY_PHYS_ADDR;
+    for (size_t i = 0U; i < CANARY_BYTES; i++) {
+        if (canary[i] != canary_expected_byte(i)) {
+            PANIC("Kernel canary corrupted at offset %u", (unsigned int)i);
+        }
+    }
+    kprintf("Kernel memory intact\n");
+}
+
+static void zero_and_verify_user_sandbox(void)
+{
+    volatile uint8_t *const sandbox = (volatile uint8_t *)(uintptr_t)USER_BASE;
+    for (size_t i = 0U; i < USER_SIZE; i++) {
+        sandbox[i] = 0U;
+    }
+    for (size_t i = 0U; i < USER_SIZE; i++) {
+        if (sandbox[i] != 0U) {
+            PANIC("User sandbox not clean at offset 0x%x", (unsigned int)i);
+        }
+    }
+}
+
+void run_user_isolation_suite(void)
+{
+    size_t count = 0U;
+    const struct user_image *const images = user_evil_images(&count);
+
+    init_kernel_canary();
+
+    for (size_t i = 0U; i < count; i++) {
+        zero_and_verify_user_sandbox();
+        kprintf("== %s ==\n", images[i].name);
+        const int st = user_run(&images[i]);
+        kprintf("status=0x%x\n", (unsigned int)st);
+    }
+
+    zero_and_verify_user_sandbox();
+    verify_kernel_canary();
+    kprintf("Isolation suite done\n");
+}
+#endif
 
 #if defined(TEST_BUILD) && (defined(TEST_TRIGGER_DIVZERO) || defined(TEST_TRIGGER_GP))
 #define TEST_FAULT_STACK_SIZE 4096U

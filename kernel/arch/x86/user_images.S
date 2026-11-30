@@ -1,0 +1,28 @@
+/*
+ * MyOS Embedded User-Mode Flat Binaries (.incbin)
+ *
+ * Production kernels embed ONLY the `hello` program.
+ * TEST_USER_SUITE test kernels additionally embed the hostile test suite.
+ */
+
+.section .rodata
+
+.macro EMBED_USER_IMG name, path
+.global user_img_\name\()_data
+.global user_img_\name\()_size
+.align 4
+user_img_\name\()_data:
+    .incbin "\path"
+.Luser_img_\name\()_end:
+.align 4
+user_img_\name\()_size:
+    .long .Luser_img_\name\()_end - user_img_\name\()_data
+.endm
+
+#include "user_embed_prod.inc"
+
+#ifdef TEST_USER_SUITE
+#include "user_embed_suite.inc"
+#endif
+
+.section .note.GNU-stack,"",@progbits

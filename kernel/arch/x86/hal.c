@@ -10,7 +10,6 @@
 
 #define HAL_EFLAGS_IF 0x00000200U
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- x86 outb hardware instruction requires (port, val)
 void hal_outb(uint16_t port, uint8_t val)
 {
     __asm__ volatile("outb %0, %1" : : "a"(val), "Nd"(port));

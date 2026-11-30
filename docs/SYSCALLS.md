@@ -36,7 +36,7 @@ All types defined in `<myos/types.h>` (shared ABI header):
 struct timespec {
     int64_t  tv_sec;   /* seconds */
     int32_t  tv_nsec;  /* nanoseconds [0, 1e9) */
-    int32_t  __pad;    /* explicit padding for 16-byte alignment */
+    int32_t  pad;      /* explicit padding for 16-byte alignment */
 };
 ```
 _Static_assert(sizeof(struct timespec) == 16)_
@@ -55,17 +55,17 @@ struct stat {
     int32_t  st_blksize;
     int32_t  st_blocks;
     int64_t  st_atime;
-    int32_t  __pad1;
+    int32_t  pad1;
     int64_t  st_mtime;
-    int32_t  __pad2;
+    int32_t  pad2;
     int64_t  st_ctime;
-    int32_t  __pad3;
-    int32_t  __unused[2];
+    int32_t  pad3;
+    int32_t  unused[2];
 };
 ```
 _Static_assert(sizeof(struct stat) == 88)_
 
-### `struct rusage` (160 bytes)
+### `struct rusage` (144 bytes)
 ```c
 struct rusage {
     struct timespec ru_utime;
@@ -86,9 +86,9 @@ struct rusage {
     int64_t ru_nivcsw;
 };
 ```
-_Static_assert(sizeof(struct rusage) == 160)_
+_Static_assert(sizeof(struct rusage) == 144)_
 
-## Syscall Table (Experiment 5a ABI)
+## Syscall Table (Experiment 5a/5b ABI)
 
 Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 
@@ -96,19 +96,19 @@ Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 |--------|------|------|--------|--------|--------|
 | 0 | `SYS_INVALID` (reserved) | — | `-ENOSYS` | `-ENOSYS` | implemented |
 | 1 | `sys_write` (`SYS_WRITE`) | `int fd, const void *buf, size_t len` | `ssize_t` bytes written | `-EBADF`, `-EFAULT`, `-EINVAL` | implemented |
-| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel) | none | implemented |
+| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel/single user) | none | implemented |
 | 3 | `sys_ticks` (`SYS_TICKS`) | `void` | `uint32_t` PIT ticks since boot | none | implemented |
+| 4 | `sys_exit` (`SYS_EXIT`) | `int status` | never (exits user context with `status & 0xFF`) | none | implemented |
 
 Constants:
 - `SYSCALL_VECTOR = 0x80`
-- `SYS_MAX = 4`
+- `SYS_MAX = 5`
 - `MAX_WRITE_LEN = 4096`
 
 ## Future Planned Syscalls (Experiments 6–14)
 
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
-| (TBD) | sys_exit | int code | never | none | planned |
 | (TBD) | sys_fork | void | pid_t / 0 / -err | CAP_PROC_FORK | planned |
 | (TBD) | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
 | (TBD) | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |

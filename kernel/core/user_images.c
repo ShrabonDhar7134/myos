@@ -1,0 +1,74 @@
+/*
+ * MyOS Embedded User Program Image Table (Experiment 5b)
+ *
+ * Production kernels expose only `hello`. Hostile test images exist ONLY when
+ * compiled with -DTEST_USER_SUITE.
+ */
+
+#include "user.h"
+#include <stddef.h>
+#include <stdint.h>
+
+extern const uint8_t user_img_hello_data[];
+extern const uint32_t user_img_hello_size;
+
+static struct user_image s_hello_image;
+
+const struct user_image *user_hello_image(void)
+{
+    s_hello_image.data = user_img_hello_data;
+    s_hello_image.size = (size_t)user_img_hello_size;
+    s_hello_image.entry_offset = 0U;
+    s_hello_image.name = "hello";
+    return &s_hello_image;
+}
+
+#ifdef TEST_USER_SUITE
+
+#define DECLARE_EVIL_SYM(name) \
+    extern const uint8_t user_img_##name##_data[]; \
+    extern const uint32_t user_img_##name##_size
+
+DECLARE_EVIL_SYM(evil_cli);
+DECLARE_EVIL_SYM(evil_out);
+DECLARE_EVIL_SYM(evil_seg);
+DECLARE_EVIL_SYM(evil_kmem);
+DECLARE_EVIL_SYM(evil_edge);
+DECLARE_EVIL_SYM(evil_int21);
+DECLARE_EVIL_SYM(evil_div0);
+DECLARE_EVIL_SYM(evil_stack);
+DECLARE_EVIL_SYM(evil_loop);
+DECLARE_EVIL_SYM(evil_syscalls);
+
+#define EVIL_IMAGE_COUNT 10U
+
+static struct user_image s_evil_images[EVIL_IMAGE_COUNT];
+
+#define INIT_EVIL_ENTRY(idx, sym, label) \
+    do { \
+        s_evil_images[(idx)].data = user_img_##sym##_data; \
+        s_evil_images[(idx)].size = (size_t)user_img_##sym##_size; \
+        s_evil_images[(idx)].entry_offset = 0U; \
+        s_evil_images[(idx)].name = (label); \
+    } while (0)
+
+const struct user_image *user_evil_images(size_t *count_out)
+{
+    INIT_EVIL_ENTRY(0U, evil_cli, "evil_cli");
+    INIT_EVIL_ENTRY(1U, evil_out, "evil_out");
+    INIT_EVIL_ENTRY(2U, evil_seg, "evil_seg");
+    INIT_EVIL_ENTRY(3U, evil_kmem, "evil_kmem");
+    INIT_EVIL_ENTRY(4U, evil_edge, "evil_edge");
+    INIT_EVIL_ENTRY(5U, evil_int21, "evil_int21");
+    INIT_EVIL_ENTRY(6U, evil_div0, "evil_div0");
+    INIT_EVIL_ENTRY(7U, evil_stack, "evil_stack");
+    INIT_EVIL_ENTRY(8U, evil_loop, "evil_loop");
+    INIT_EVIL_ENTRY(9U, evil_syscalls, "evil_syscalls");
+
+    if (count_out != NULL) {
+        *count_out = EVIL_IMAGE_COUNT;
+    }
+    return s_evil_images;
+}
+
+#endif /* TEST_USER_SUITE */

@@ -21,7 +21,8 @@
 #define SYS_WRITE       1U  /* ssize_t sys_write(int fd, const void *buf, size_t len) */
 #define SYS_GETPID      2U  /* pid_t sys_getpid(void) */
 #define SYS_TICKS       3U  /* uint32_t sys_ticks(void) */
-#define SYS_MAX         4U  /* Upper bound (exclusive) of syscall table */
+#define SYS_EXIT        4U  /* __attribute__((noreturn)) void sys_exit(int status) */
+#define SYS_MAX         5U  /* Upper bound (exclusive) of syscall table */
 
 #define MAX_WRITE_LEN   4096U
 

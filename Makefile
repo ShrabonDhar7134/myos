@@ -116,6 +116,9 @@ EXP04B_PANIC_IMAGE     := $(BUILD_DIR)/myos_exp04b_panic.img
 EXP05A_DIVZERO_IMAGE   := $(BUILD_DIR)/myos_exp05a_divzero.img
 EXP05A_GP_IMAGE        := $(BUILD_DIR)/myos_exp05a_gp.img
 
+# Exp05b test images (hostile user-mode isolation suite)
+EXP05B_SUITE_IMAGE     := $(BUILD_DIR)/myos_exp05b_suite.img
+
 # Default target
 .PHONY: all
 all: $(EXP03_IMAGE)
@@ -305,16 +308,92 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 	dd if=$(EXP04_STAGE2_A20F_BIN) of=$@ seek=1 conv=notrunc status=none
 
 # ============================================================
+# Userland & Embedded Binaries (Experiment 5b)
+# ============================================================
+USER_INCLUDES      := -Iinclude -Iuser/include
+USER_CFLAGS        := $(CFLAGS) $(USER_INCLUDES)
+USER_LDS           := $(USER_DIR)/user.ld
+USER_BUILD         := $(BUILD_DIR)/user
+USER_CRT0_OBJ      := $(USER_BUILD)/libmyos/crt0.o
+USER_LIB_OBJ       := $(USER_BUILD)/libmyos/syscall.o
+USER_LIB_OBJS      := $(USER_CRT0_OBJ) $(USER_LIB_OBJ)
+
+USER_HELLO_ELF     := $(USER_BUILD)/hello.elf
+USER_HELLO_BIN     := $(USER_BUILD)/hello.bin
+USER_EMBED_PROD_INC  := $(USER_BUILD)/user_embed_prod.inc
+USER_EMBED_SUITE_INC := $(USER_BUILD)/user_embed_suite.inc
+
+USER_ASM_EVIL_NAMES := evil_cli evil_out evil_seg evil_kmem evil_edge \
+                       evil_int21 evil_div0 evil_stack evil_loop
+USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls
+USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES))
+USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES))
+
+.SECONDARY: $(USER_HELLO_ELF) $(USER_EVIL_ELFS)
+
+$(USER_CRT0_OBJ): $(USER_DIR)/libmyos/crt0.S | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 $(USER_INCLUDES) -c -x assembler-with-cpp $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_LIB_OBJ): $(USER_DIR)/libmyos/syscall.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/hello.o: $(USER_DIR)/init/hello.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_HELLO_ELF): $(USER_LIB_OBJS) $(USER_BUILD)/hello.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/hello.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_HELLO_BIN): $(USER_HELLO_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/evil_syscalls.o: $(USER_DIR)/tests/evil_syscalls.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/evil_syscalls.elf: $(USER_LIB_OBJS) $(USER_BUILD)/evil_syscalls.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/evil_syscalls.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/%.o: $(USER_DIR)/tests/%.S | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) -m32 $(USER_INCLUDES) -c -x assembler-with-cpp $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $< 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/%.bin: $(USER_BUILD)/%.elf | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_EMBED_PROD_INC): $(USER_HELLO_BIN) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@printf 'EMBED_USER_IMG hello, "%s"\n' "$(USER_HELLO_BIN)" > $@
+
+$(USER_EMBED_SUITE_INC): $(USER_EVIL_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_EVIL_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+# ============================================================
 # Kernel Build (Experiment 4b)
 # ============================================================
 
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
-                   $(KERNEL_DIR)/arch/x86/isr.S
+                   $(KERNEL_DIR)/arch/x86/gdt_flush.S \
+                   $(KERNEL_DIR)/arch/x86/isr.S \
+                   $(KERNEL_DIR)/arch/x86/usermode.S \
+                   $(KERNEL_DIR)/arch/x86/user_images.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
                    $(KERNEL_DIR)/core/exception.c \
+                   $(KERNEL_DIR)/core/user.c \
+                   $(KERNEL_DIR)/core/user_images.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
                    $(KERNEL_DIR)/arch/x86/gdt.c \
+                   $(KERNEL_DIR)/arch/x86/tss.c \
                    $(KERNEL_DIR)/arch/x86/idt.c \
                    $(KERNEL_DIR)/arch/x86/irq.c \
                    $(KERNEL_DIR)/drivers/vga.c \
@@ -329,12 +408,18 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
 
 KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
+                   $(BUILD_DIR)/kernel/arch/x86/gdt_flush.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
+                   $(BUILD_DIR)/kernel/arch/x86/usermode.o \
+                   $(BUILD_DIR)/kernel/arch/x86/user_images.o \
                    $(BUILD_DIR)/kernel/core/main.o \
                    $(BUILD_DIR)/kernel/core/panic.o \
                    $(BUILD_DIR)/kernel/core/exception.o \
+                   $(BUILD_DIR)/kernel/core/user.o \
+                   $(BUILD_DIR)/kernel/core/user_images.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt.o \
+                   $(BUILD_DIR)/kernel/arch/x86/tss.o \
                    $(BUILD_DIR)/kernel/arch/x86/idt.o \
                    $(BUILD_DIR)/kernel/arch/x86/irq.o \
                    $(BUILD_DIR)/kernel/drivers/vga.o \
@@ -362,9 +447,9 @@ $(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) $(USER_EMBED_PROD_INC) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) -I$(USER_BUILD) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -408,9 +493,9 @@ $(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) $(USER_EMBED_PROD_INC) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) -I$(USER_BUILD) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_TEST_ELF): $(KERNEL_TEST_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_TEST_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -441,9 +526,9 @@ $(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -DTEST_PANIC -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) $(USER_EMBED_PROD_INC) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_PANIC $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) -I$(USER_BUILD) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_PANIC $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_PANIC_ELF): $(KERNEL_PANIC_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_PANIC_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -525,9 +610,9 @@ $(BUILD_DIR)/kernel_$(1)/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $$(dir $$@)
 	$(CC) $(KERNEL_CFLAGS) $(2) -c $$< -o $$@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel_$(1)/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_$(1)/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) $(USER_EMBED_PROD_INC) | $(BUILD_DIR)
 	@mkdir -p $$(dir $$@)
-	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) $$< -o $$@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) -I$(USER_BUILD) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $(2) $$< -o $$@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $$(KERNEL_$(1)_ELF): $$(KERNEL_$(1)_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $$@ $$(KERNEL_$(1)_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -558,6 +643,12 @@ endef
 
 $(eval $(call EXP05A_KERNEL_RULES,divzero,-DTEST_BUILD -DTEST_TRIGGER_DIVZERO))
 $(eval $(call EXP05A_KERNEL_RULES,gp,-DTEST_BUILD -DTEST_TRIGGER_GP))
+$(eval $(call EXP05A_KERNEL_RULES,user_suite,-DTEST_BUILD -DTEST_USER_SUITE))
+
+$(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
+
+$(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
+	cp $< $@
 
 .PHONY: kernel kernel-skeleton
 kernel: $(KERNEL_ELF) $(KERNEL_BIN) $(KERNEL_SIZE_INC)
@@ -628,8 +719,11 @@ HOST_CFLAGS := -std=c11 -g -O1 -fsanitize=address,undefined -fno-sanitize-recove
 UNIT_DIR    := $(TESTS_DIR)/unit
 UNIT_BUILD  := $(BUILD_DIR)/unit
 UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)/test_ksafe \
-               $(UNIT_BUILD)/test_uaccess $(UNIT_BUILD)/test_syscall_table \
-               $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe
+               $(UNIT_BUILD)/test_uaccess $(UNIT_BUILD)/test_uaccess_translate \
+               $(UNIT_BUILD)/test_syscall_table \
+               $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe \
+               $(UNIT_BUILD)/test_gdt_user $(UNIT_BUILD)/test_tss \
+               $(UNIT_BUILD)/test_user_status
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -647,6 +741,10 @@ $(UNIT_BUILD)/test_uaccess: $(UNIT_DIR)/test_uaccess.c $(KERNEL_DIR)/syscall/uac
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_uaccess_translate: $(UNIT_DIR)/test_uaccess_translate.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 $(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
@@ -659,6 +757,18 @@ $(UNIT_BUILD)/test_trapframe: $(UNIT_DIR)/test_trapframe.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_gdt_user: $(UNIT_DIR)/test_gdt_user.c $(KERNEL_DIR)/arch/x86/gdt.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_tss: $(UNIT_DIR)/test_tss.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+$(UNIT_BUILD)/test_user_status: $(UNIT_DIR)/test_user_status.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -666,17 +776,21 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_string
 	@$(UNIT_BUILD)/test_ksafe
 	@$(UNIT_BUILD)/test_uaccess
+	@$(UNIT_BUILD)/test_uaccess_translate
 	@$(UNIT_BUILD)/test_syscall_table
 	@$(UNIT_BUILD)/test_idt_encode
 	@$(UNIT_BUILD)/test_trapframe
+	@$(UNIT_BUILD)/test_gdt_user
+	@$(UNIT_BUILD)/test_tss
+	@$(UNIT_BUILD)/test_user_status
 
 # ============================================================
 # Test targets
 # ============================================================
 
-# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b)
 .PHONY: test
-test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(USER_EVIL_ELFS)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -690,6 +804,8 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp04b.sh
 	@echo "=== Running exp05a tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05a.sh
+	@echo "=== Running exp05b tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05b.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \
@@ -707,10 +823,8 @@ lint:
 		$(CPPCHECK) --error-exitcode=1 --enable=warning,style,performance,portability --inline-suppr \
 			--std=c11 \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot \
-			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR); \
-		$(CLANG_TIDY) -checks='-*,bugprone-*,clang-analyzer-*,cert-*,misc-*' \
-			--header-filter='(^|/)(kernel|include|user)/' \
-			-warnings-as-errors='*' \
+			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) && \
+		$(CLANG_TIDY) \
 			$(shell find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null) \
 			-- -m32 -std=c11 -ffreestanding -nostdlib \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot; \

@@ -16,7 +16,9 @@
 #include "arch/hal.h"
 #include "arch/x86/trapframe.h"
 #include "kprintf.h"
+#include "user.h"
 #include "vga.h"
+#include <myos/usermode.h>
 #include <stdint.h>
 
 #define EXCEPTION_VECTOR_COUNT 32U
@@ -150,6 +152,15 @@ __attribute__((noreturn)) void exception_handler(const struct trapframe *tf)
 {
     const uint32_t vec = tf->vector;
     const char *name = (vec < EXCEPTION_VECTOR_COUNT) ? s_exception_names[vec] : "Unknown";
+
+    if ((tf->cs & 3U) == 3U) {
+        kprintf("USER FAULT: vector %u (%s) err=0x%08x eip=0x%08x\n",
+                (unsigned int)vec, name,
+                (unsigned int)tf->error_code,
+                (unsigned int)tf->eip);
+        user_exit(user_status_encode_fault(vec));
+    }
+
     const uint32_t cr2 = read_cr2();
 
     hal_vga_set_color((uint8_t)VGA_COLOR_WHITE, (uint8_t)VGA_COLOR_RED);

@@ -16,6 +16,7 @@ int main(void)
     const uintptr_t low = (uintptr_t)UACCESS_LOW;
     const uintptr_t high = (uintptr_t)UACCESS_HIGH;
     const size_t win_len = (size_t)(high - low);
+    const struct uspace win = {.base = 0U, .low = low, .high = high};
 
     /* NULL pointer rejected regardless of length */
     assert(!uaccess_range_ok(0U, 0U, low, high));
@@ -53,12 +54,13 @@ int main(void)
 
     /* copy_from_user error checks (without dereferencing QEMU physical window) */
     uint8_t kbuf[16];
-    assert(copy_from_user(NULL, sizeof(kbuf), low, 4U) == -EINVAL);
-    assert(copy_from_user(kbuf, sizeof(kbuf), low, sizeof(kbuf) + 1U) == -EINVAL);
-    assert(copy_from_user(kbuf, sizeof(kbuf), 0U, 4U) == -EFAULT);
-    assert(copy_from_user(kbuf, sizeof(kbuf), low - 1U, 4U) == -EFAULT);
-    assert(copy_from_user(kbuf, sizeof(kbuf), high, 4U) == -EFAULT);
-    assert(copy_from_user(kbuf, sizeof(kbuf), low, 0U) == 0);
+    assert(copy_from_user(&win, NULL, sizeof(kbuf), low, 4U) == -EINVAL);
+    assert(copy_from_user(&win, kbuf, sizeof(kbuf), low, sizeof(kbuf) + 1U) == -EINVAL);
+    assert(copy_from_user(NULL, kbuf, sizeof(kbuf), low, 4U) == -EFAULT);
+    assert(copy_from_user(&win, kbuf, sizeof(kbuf), 0U, 4U) == -EFAULT);
+    assert(copy_from_user(&win, kbuf, sizeof(kbuf), low - 1U, 4U) == -EFAULT);
+    assert(copy_from_user(&win, kbuf, sizeof(kbuf), high, 4U) == -EFAULT);
+    assert(copy_from_user(&win, kbuf, sizeof(kbuf), low, 0U) == 0);
 
     printf("test_uaccess: ALL PASS\n");
     return 0;

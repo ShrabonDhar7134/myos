@@ -26,13 +26,13 @@ make run-headless # QEMU headless with serial log + debug exit
 make debug        # QEMU paused (-m 128M), attach with: gdb -x scripts/gdb-init
 make gdb          # Run gdb from repo root with scripts/gdb-init
 make unit         # Host unit tests (ASan + UBSan)
-make test         # All tests (unit + smoke + exp03 + exp04 + exp04b + exp05a)
+make test         # All tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b)
 make lint         # Static analysis (cppcheck + clang-tidy) on C sources
 make clean        # Remove build/
 ```
 
-### Bootloader & Kernel Execution (Experiments 4–5a)
-Stage 1 (`boot/boot.S`, LBA 0) loads Stage 2 (`boot/stage2.S`, LBA 1..16). Stage 2 collects the BIOS E820 memory map into `0x0500`, enables A20, loads `kernel.bin` from LBA 17 into bounce buffer `0x10000`, switches to 32-bit protected mode, copies the kernel to `0x00100000`, and jumps to `_kentry`. The freestanding C11 kernel preserves `BootInfo`, installs its GDT and 256-entry IDT (`49` gates), remaps the 8259 PIC (`0x20`/`0x28`), runs a `100 Hz` PIT timer, dispatches `int $0x80` syscalls (`write`, `getpid`, `ticks`) with `uaccess` validation, runs self-tests, and halts cleanly:
+### Bootloader & Kernel Execution (Experiments 4–5b)
+Stage 1 (`boot/boot.S`, LBA 0) loads Stage 2 (`boot/stage2.S`, LBA 1..16). Stage 2 collects the BIOS E820 memory map into `0x0500`, enables A20, loads `kernel.bin` from LBA 17 into bounce buffer `0x10000`, switches to 32-bit protected mode, copies the kernel to `0x00100000`, and jumps to `_kentry`. The freestanding C11 kernel preserves `BootInfo`, installs its 6-entry GDT and 256-entry IDT (`49` gates), remaps the 8259 PIC (`0x20`/`0x28`), runs a `100 Hz` PIT timer, loads TSS (`0x28`), enters ring 3 (`0x00400000..0x004FFFFF` sandbox) to execute `user/init/hello.c` (`sys_write`, `sys_getpid`, `sys_ticks`, `sys_exit`), returns cleanly via `g_kernel_ctx`, and halts:
 ```bash
 make all
 make run
@@ -41,15 +41,15 @@ make run
 ## Project Structure
 ```
 boot/           # Boot sector (boot.S, smoke.S, smoke_fail.S), stage 2 (stage2.S, stage2_stub.S), boot.inc, bootinfo.inc
-kernel/         # Kernel entry, core (main, panic, exception), arch/x86 (GDT, IDT, ISR, IRQ, HAL), drivers (vga, serial, pic, pit), syscall (syscall, uaccess), lib, linker.ld
-kernel/arch/    # Architecture-specific code (x86: entry.S, isr.S, gdt.c/h, idt.c/h, irq.c/h, trapframe.h, syscall_call.h, hal.c; hal.h)
-kernel/include/ # Kernel-private headers (hal.h, exception.h, pic.h, pit.h, syscall.h, uaccess.h, kprintf.h, ksafe.h, kstring.h, panic.h, serial.h, vga.h)
-include/myos/   # Shared headers (kernel + user): bootinfo.h, errno.h, syscall.h, types.h
-user/           # Userland (future experiments)
-user/include/   # Userland headers (future experiments)
-tests/          # Test suites (boot/: smoke.sh, exp03.sh, exp04.sh, exp04b.sh, golden/; unit/: test_*.c)
+kernel/         # Kernel entry, core (main, panic, exception, user, user_images), arch/x86 (GDT, TSS, IDT, ISR, IRQ, usermode, HAL), drivers (vga, serial, pic, pit), syscall (syscall, uaccess), lib, linker.ld
+kernel/arch/    # Architecture-specific code (x86: entry.S, gdt_flush.S, isr.S, usermode.S, user_images.S, gdt.c/h, tss.c/h, idt.c/h, irq.c/h, trapframe.h, syscall_call.h, hal.c; hal.h)
+kernel/include/ # Kernel-private headers (hal.h, exception.h, pic.h, pit.h, syscall.h, uaccess.h, user.h, kprintf.h, ksafe.h, kstring.h, panic.h, serial.h, vga.h)
+include/myos/   # Shared headers (kernel + user): bootinfo.h, errno.h, syscall.h, types.h, usermode.h
+user/           # Userland: libmyos (crt0.S, syscall.c), init (hello.c), tests (evil_*.S, evil_syscalls.c), user.ld
+user/include/   # Userland headers (myos.h)
+tests/          # Test suites (boot/: smoke.sh, exp03.sh..exp05b.sh, golden/, templates/; unit/: test_*.c)
 scripts/        # Helper scripts (check-env.sh, gdb-init, check-boot-sector.sh, check-eof-newline.sh)
-docs/           # Architecture, boot protocol, decisions, roadmap, syscalls, threat model, EXP03..EXP04B guides
+docs/           # Architecture, boot protocol, decisions, roadmap, syscalls, threat model, EXP03..EXP05B guides
 build/          # Build output (gitignored)
 ```
 
@@ -58,17 +58,18 @@ build/          # Build output (gitignored)
 - [ARCHITECTURE](docs/ARCHITECTURE.md) — Layered diagram, memory map, HAL
 - [BOOT-PROTOCOL](docs/BOOT-PROTOCOL.md) — Stage 2 to kernel `_kentry` handoff ABI and BootInfo contract
 - [THREAT_MODEL](docs/THREAT_MODEL.md) — Assets, attackers, mitigations
-- [DECISIONS](docs/DECISIONS.md) — ADR-001 through ADR-011
+- [DECISIONS](docs/DECISIONS.md) — ADR-001 through ADR-013
 - [SYSCALLS](docs/SYSCALLS.md) — Syscall table and i386 ABI
 - [EXP03-BOOTLOADER](docs/EXP03-BOOTLOADER.md) — Experiment 3 bootloader guide
 - [EXP04-PROTECTED-MODE](docs/EXP04-PROTECTED-MODE.md) — Experiment 4a protected mode guide
 - [EXP04B-KERNEL-ENTRY](docs/EXP04B-KERNEL-ENTRY.md) — Experiment 4b kernel entry, C runtime, GDT, and console guide
 - [EXP05-SYSTEM-CALL](docs/EXP05-SYSTEM-CALL.md) — Experiment 5a IDT, exceptions, PIC/PIT, and `int 0x80` syscall guide
+- [EXP05B-USER-MODE](docs/EXP05B-USER-MODE.md) — Experiment 5b ring-3 user mode, TSS, segmented sandbox, and fault containment guide
 - [LINT-SUPPRESSIONS](docs/LINT-SUPPRESSIONS.md) — Audit of every single-line `NOLINT` suppression
 
 ## Current Phase
-**Experiment 5a Complete**: 256-entry IDT (`49` active gates), CPU exception dump with `#GP`/`#PF` decoding, remapped 8259 PIC, `100 Hz` PIT tick, `int $0x80` syscall dispatcher (`write`, `getpid`, `ticks`) with `uaccess` validation, ASan/UBSan unit tests, and QEMU golden/template verification.
-Next: Experiment 5b (Ring 3 userland & TSS) per [ROADMAP](docs/ROADMAP.md).
+**Experiment 5b Complete**: 6-entry GDT, 104-byte TSS (`0x28`, 8 KiB `tss_kernel_stack`, `iomap_base = 104`), ring-3 entry/exit (`user_run` / `user_exit`), segmented 1 MiB user sandbox (`0x00400000..0x004FFFFF`) with `uaccess_translate()`, `sys_exit`, PIT watchdog (`50` ticks), ring-3 fault containment, `user/libmyos` + `hello`, and full 10-test hostile isolation suite.
+Next: Experiment 6 (PCB & Process Struct) per [ROADMAP](docs/ROADMAP.md).
 
 **Note**: Experiments 1 and 2 are "Not for Evaluation" per the lab sheet. Tag `exp01-setup` is a historic alias and must not be deleted.
 
