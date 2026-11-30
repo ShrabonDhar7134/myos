@@ -708,9 +708,7 @@ lint:
 			--std=c11 \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot \
 			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR); \
-		$(CLANG_TIDY) -checks='-*,bugprone-*,clang-analyzer-*,cert-*,misc-*' \
-			--header-filter='(^|/)(kernel|include|user)/' \
-			-warnings-as-errors='*' \
+		$(CLANG_TIDY) \
 			$(shell find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null) \
 			-- -m32 -std=c11 -ffreestanding -nostdlib \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot; \

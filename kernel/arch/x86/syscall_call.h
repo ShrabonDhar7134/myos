@@ -17,7 +17,6 @@ static inline int32_t syscall0(uint32_t num)
     return ret;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- i386 syscall ABI positional registers (eax, ebx)
 static inline int32_t syscall1(uint32_t num, uint32_t a1)
 {
     int32_t ret = 0;
@@ -25,7 +24,6 @@ static inline int32_t syscall1(uint32_t num, uint32_t a1)
     return ret;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- i386 syscall ABI positional registers (eax, ebx, ecx)
 static inline int32_t syscall2(uint32_t num, uint32_t a1, uint32_t a2)
 {
     int32_t ret = 0;
@@ -33,7 +31,6 @@ static inline int32_t syscall2(uint32_t num, uint32_t a1, uint32_t a2)
     return ret;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) -- i386 syscall ABI positional registers (eax, ebx, ecx, edx)
 static inline int32_t syscall3(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     int32_t ret = 0;

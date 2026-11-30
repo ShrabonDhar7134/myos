@@ -453,3 +453,34 @@ Stage 2 copies raw sectors from LBA 17 directly to `0x100000` and jumps to `0x10
 - Makefile
 - kernel/linker.ld
 - kernel/arch/x86/entry.S
+
+---
+
+## ADR-012: Disable `bugprone-easily-swappable-parameters` Project-Wide in `.clang-tidy`
+
+## Status
+Accepted
+
+## Context
+Experiment 4b and Experiment 5a enabled `bugprone-*` checks in `clang-tidy` with `-warnings-as-errors='*'`. The `bugprone-easily-swappable-parameters` check flags any function taking two or more adjacent parameters of the same or implicitly convertible integer/pointer types — including standard kernel APIs such as `(addr, len, low, high)`, `(port, val)`, `(dst, dst_size, user_src, n)`, and positional syscall register wrappers `(eax, ebx, ecx, edx)`. Satisfying this check previously forced either inline `NOLINTNEXTLINE` suppressions or artificial wrapper structs (`struct kmem_cregion`, `struct kmem_fill`, `struct kmem_pair`) on low-level primitives.
+
+## Decision
+- Add a root `.clang-tidy` configuration disabling **only** `bugprone-easily-swappable-parameters` (`-bugprone-easily-swappable-parameters`) while keeping all other `bugprone-*`, `clang-analyzer-*`, `cert-*`, and `misc-*` checks as errors.
+- Remove inline `NOLINT` suppressions that existed solely for `bugprone-easily-swappable-parameters`.
+- Keep existing wrapper structs as-is (do not churn working Exp 4b code) and rely on explicit host ASan/UBSan unit tests plus typed wrappers where argument confusion is genuinely hazardous.
+- Keep narrow, single-line, check-specific `NOLINT` comments only for real hardware access or freestanding limitations (e.g., `misc-include-cleaner` for `<myos/errno.h>` and compiler runtime `memcpy`/`memset`/`memmove`/`memcmp`), each documented in `docs/LINT-SUPPRESSIONS.md`.
+
+## Consequences
+### Positive
+- Eliminates noisy false positives on `(addr, len, ...)` and hardware `(port, val)` APIs.
+- Avoids future proliferation of awkward wrapper structs or inline suppressions on standard kernel interfaces.
+- Centralizes `clang-tidy` configuration in `.clang-tidy` for both `make lint` and editor tooling.
+
+### Negative
+- The compiler/linter no longer flags adjacent same-typed arguments automatically.
+- Mitigated by clear parameter naming, small functions, and comprehensive host unit tests.
+
+## References
+- `.clang-tidy`
+- `Makefile`
+- `docs/LINT-SUPPRESSIONS.md`
