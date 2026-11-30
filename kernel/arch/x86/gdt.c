@@ -1,31 +1,51 @@
 /*
- * MyOS Kernel-Owned x86 GDT (Flat 32-bit Model)
+ * MyOS Kernel-Owned x86 GDT (6 Entries: Kernel + User Sandbox + TSS)
  *
- * Ref: Intel 64 and IA-32 SDM Vol. 3A, Section 3.4.5 (Segment Descriptors).
- * The kernel installs its own GDT rather than relying on Stage 2's GDT,
- * because low memory around 0x7E00 will be reclaimed later.
+ * Ref: Intel 64 and IA-32 SDM Vol. 3A, Section 3.4.5 (Segment Descriptors),
+ * Section 7.2.2 (TSS Descriptor).
+ *
+ * Entry 0 (0x00): Null descriptor
+ * Entry 1 (0x08): Kernel code (base=0, limit=4 GiB, G=1 D=1 DPL=0, 0x9A)
+ * Entry 2 (0x10): Kernel data (base=0, limit=4 GiB, G=1 D=1 DPL=0, 0x92)
+ * Entry 3 (0x18, RPL 3 -> 0x1B): User code (base=USER_BASE, limit=0xFFFFF, G=0 D=1 DPL=3, 0xFA)
+ * Entry 4 (0x20, RPL 3 -> 0x23): User data (base=USER_BASE, limit=0xFFFFF, G=0 D=1 DPL=3, 0xF2)
+ * Entry 5 (0x28): 32-bit Available TSS (populated by gdt_set_tss / tss_init)
  */
 
 #include "arch/x86/gdt.h"
+#include <myos/usermode.h>
+#include <stddef.h>
 #include <stdint.h>
 
-#define GDT_ENTRY_COUNT   3U
-#define GDT_FLAT_LIMIT    0x000FFFFFU
-#define GDT_ACCESS_CODE   0x9AU  /* P=1 DPL=0 S=1 Type=1010 (exec/read) */
-#define GDT_ACCESS_DATA   0x92U  /* P=1 DPL=0 S=1 Type=0010 (read/write) */
-#define GDT_FLAGS_32_4K   0xC0U  /* G=1 (4 KiB), D/B=1 (32-bit), L=0, AVL=0 */
+_Static_assert(USER_CS == (GDT_USER_CS_BASE | 3U), "USER_CS must be GDT[3] | RPL 3");
+_Static_assert(USER_DS == (GDT_USER_DS_BASE | 3U), "USER_DS must be GDT[4] | RPL 3");
+_Static_assert(TSS_SELECTOR == GDT_TSS_SEL, "TSS_SELECTOR must match GDT_TSS_SEL");
 
 static struct gdt_entry s_gdt[GDT_ENTRY_COUNT];
 static struct gdt_ptr s_gdtr;
 
 void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc)
 {
+    if ((out == NULL) || (desc == NULL)) {
+        return;
+    }
     out->limit_low = (uint16_t)(desc->limit & 0xFFFFU);
     out->base_low = (uint16_t)(desc->base & 0xFFFFU);
     out->base_mid = (uint8_t)((desc->base >> 16U) & 0xFFU);
     out->access = desc->access;
     out->granularity = (uint8_t)((desc->flags & 0xF0U) | ((desc->limit >> 16U) & 0x0FU));
     out->base_high = (uint8_t)((desc->base >> 24U) & 0xFFU);
+}
+
+void gdt_set_tss(uint32_t base, uint32_t limit)
+{
+    const struct gdt_desc tss_desc = {
+        .base = base,
+        .limit = limit,
+        .access = (uint8_t)GDT_ACCESS_TSS,
+        .flags = (uint8_t)GDT_FLAGS_TSS
+    };
+    gdt_encode_entry(&s_gdt[GDT_INDEX_TSS], &tss_desc);
 }
 
 static void gdt_load_and_reload(const struct gdt_ptr *gdtr)
@@ -48,12 +68,21 @@ static void gdt_load_and_reload(const struct gdt_ptr *gdtr)
 void gdt_init(void)
 {
     const struct gdt_desc null_desc = {0U, 0U, 0U, 0U};
-    const struct gdt_desc code_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_CODE, GDT_FLAGS_32_4K};
-    const struct gdt_desc data_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_DATA, GDT_FLAGS_32_4K};
+    const struct gdt_desc kcode_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_CODE, GDT_FLAGS_32_4K};
+    const struct gdt_desc kdata_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_DATA, GDT_FLAGS_32_4K};
+    const struct gdt_desc ucode_desc = {
+        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_CODE, GDT_FLAGS_32_BYTE
+    };
+    const struct gdt_desc udata_desc = {
+        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_DATA, GDT_FLAGS_32_BYTE
+    };
 
-    gdt_encode_entry(&s_gdt[0], &null_desc);
-    gdt_encode_entry(&s_gdt[1], &code_desc);
-    gdt_encode_entry(&s_gdt[2], &data_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_NULL], &null_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_KERNEL_CS], &kcode_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_KERNEL_DS], &kdata_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_CS], &ucode_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_DS], &udata_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_TSS], &null_desc);
 
     s_gdtr.limit = (uint16_t)(sizeof(s_gdt) - 1U);
     s_gdtr.base = (uint32_t)(uintptr_t)&s_gdt[0];

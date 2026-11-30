@@ -315,6 +315,7 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/exception.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
                    $(KERNEL_DIR)/arch/x86/gdt.c \
+                   $(KERNEL_DIR)/arch/x86/tss.c \
                    $(KERNEL_DIR)/arch/x86/idt.c \
                    $(KERNEL_DIR)/arch/x86/irq.c \
                    $(KERNEL_DIR)/drivers/vga.c \
@@ -335,6 +336,7 @@ KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/core/exception.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt.o \
+                   $(BUILD_DIR)/kernel/arch/x86/tss.o \
                    $(BUILD_DIR)/kernel/arch/x86/idt.o \
                    $(BUILD_DIR)/kernel/arch/x86/irq.o \
                    $(BUILD_DIR)/kernel/drivers/vga.o \
