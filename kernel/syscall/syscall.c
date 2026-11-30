@@ -1,10 +1,11 @@
 /*
- * MyOS System Call Dispatcher & Core Syscalls (Experiment 5a)
+ * MyOS System Call Dispatcher & Core Syscalls (Experiments 5a + 5b)
  *
  * Implements int 0x80 dispatch for:
  *   1: sys_write(fd, buf, len)
  *   2: sys_getpid()
  *   3: sys_ticks()
+ *   4: sys_exit(status)
  */
 
 #include "syscall.h"
@@ -16,6 +17,7 @@
 #include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
 #include <myos/syscall.h>
 #include <myos/usermode.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,7 +30,8 @@ struct syscall_args {
     uint32_t arg[SYSCALL_MAX_ARGS];
 };
 
-typedef int32_t (*syscall_fn_t)(const struct syscall_args *args);
+typedef int32_t (*syscall_fn_t)(const struct syscall_ctx *ctx,
+                                const struct syscall_args *args);
 
 struct syscall_entry {
     syscall_fn_t handler;
@@ -36,11 +39,30 @@ struct syscall_entry {
     const char *name;
 };
 
-static int32_t sys_write_handler(const struct syscall_args *args)
+static struct uspace caller_uspace(const struct syscall_ctx *ctx)
+{
+    if ((ctx != NULL) && ctx->from_user) {
+        return (struct uspace){
+            .base = (uintptr_t)USER_BASE,
+            .low = (uintptr_t)USER_CODE_OFFSET,
+            .high = (uintptr_t)USER_SIZE
+        };
+    }
+    return (struct uspace){
+        .base = 0U,
+        .low = (uintptr_t)UACCESS_LOW,
+        .high = (uintptr_t)UACCESS_HIGH
+    };
+}
+
+static int32_t sys_write_handler(const struct syscall_ctx *ctx,
+                                 const struct syscall_args *args)
 {
     const int32_t fd = (int32_t)args->arg[0];
     const uintptr_t buf = (uintptr_t)args->arg[1];
     const size_t len = (size_t)args->arg[2];
+    const struct uspace space = caller_uspace(ctx);
+    uintptr_t linear = 0U;
     uint8_t kbuf[SYS_WRITE_CHUNK_SIZE];
     size_t written = 0U;
 
@@ -51,7 +73,7 @@ static int32_t sys_write_handler(const struct syscall_args *args)
     if (len > MAX_WRITE_LEN) {
         return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
     }
-    if (!uaccess_range_ok(buf, len, (uintptr_t)UACCESS_LOW, (uintptr_t)UACCESS_HIGH)) {
+    if (uaccess_translate(&space, buf, len, &linear) != 0) {
         return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
     }
     if (len == 0U) {
@@ -61,7 +83,7 @@ static int32_t sys_write_handler(const struct syscall_args *args)
     while (written < len) {
         const size_t remaining = len - written;
         const size_t chunk = (remaining < sizeof(kbuf)) ? remaining : sizeof(kbuf);
-        const int32_t rc = copy_from_user(kbuf, sizeof(kbuf), buf + written, chunk);
+        const int32_t rc = copy_from_user(&space, kbuf, sizeof(kbuf), buf + written, chunk);
         if (rc != 0) {
             return (written > 0U) ? (int32_t)written : rc;
         }
@@ -75,22 +97,27 @@ static int32_t sys_write_handler(const struct syscall_args *args)
     return (int32_t)written;
 }
 
-static int32_t sys_getpid_handler(const struct syscall_args *args)
+static int32_t sys_getpid_handler(const struct syscall_ctx *ctx,
+                                  const struct syscall_args *args)
 {
+    (void)ctx;
     (void)args;
-    /* Kernel mode acts as PID 0 until process abstraction arrives in Exp 6/8. */
+    /* Kernel and single user task act as PID 0 until process abstraction arrives in Exp 6/8. */
     return 0;
 }
 
-static int32_t sys_ticks_handler(const struct syscall_args *args)
+static int32_t sys_ticks_handler(const struct syscall_ctx *ctx,
+                                 const struct syscall_args *args)
 {
+    (void)ctx;
     (void)args;
     return (int32_t)pit_ticks();
 }
 
-static int32_t sys_exit_handler(const struct syscall_args *args)
+static int32_t sys_exit_handler(const struct syscall_ctx *ctx,
+                                const struct syscall_args *args)
 {
-    if (!user_is_running()) {
+    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
         return -EPERM; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
     }
     user_exit(user_status_encode_exit((int)args->arg[0]));
@@ -127,9 +154,12 @@ void syscall_dispatch(struct trapframe *tf)
         return;
     }
 
+    const struct syscall_ctx ctx = {
+        .from_user = ((tf->cs & 3U) == 3U)
+    };
     const struct syscall_args args = {
         .arg = {tf->ebx, tf->ecx, tf->edx, tf->esi, tf->edi, tf->ebp}
     };
-    const int32_t ret = s_syscall_table[num].handler(&args);
+    const int32_t ret = s_syscall_table[num].handler(&ctx, &args);
     tf->eax = (uint32_t)ret;
 }

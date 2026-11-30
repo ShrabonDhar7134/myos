@@ -12,7 +12,7 @@
 #define IRQ_COUNT           16U
 #define EXCEPTION_COUNT     32U
 
-typedef void (*irq_handler_t)(struct trapframe *tf);
+typedef void (*irq_handler_t)(const struct trapframe *tf);
 
 void irq_register(uint8_t irq, irq_handler_t handler);
 uint32_t irq_unregistered_count(void);

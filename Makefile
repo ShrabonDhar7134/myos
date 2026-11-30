@@ -713,7 +713,7 @@ lint:
 		$(CPPCHECK) --error-exitcode=1 --enable=warning,style,performance,portability --inline-suppr \
 			--std=c11 \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot \
-			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR); \
+			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) && \
 		$(CLANG_TIDY) \
 			$(shell find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null) \
 			-- -m32 -std=c11 -ffreestanding -nostdlib \
