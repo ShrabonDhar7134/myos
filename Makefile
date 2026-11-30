@@ -304,25 +304,41 @@ $(EXP04_A20_FAIL_IMAGE): $(EXP04_STAGE1_TEST_BIN) $(EXP04_STAGE2_A20F_BIN) | $(B
 # Kernel Build (Experiment 4b)
 # ============================================================
 
-KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S
+KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
+                   $(KERNEL_DIR)/arch/x86/isr.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
+                   $(KERNEL_DIR)/core/exception.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
                    $(KERNEL_DIR)/arch/x86/gdt.c \
+                   $(KERNEL_DIR)/arch/x86/idt.c \
+                   $(KERNEL_DIR)/arch/x86/irq.c \
                    $(KERNEL_DIR)/drivers/vga.c \
                    $(KERNEL_DIR)/drivers/serial.c \
+                   $(KERNEL_DIR)/drivers/pic.c \
+                   $(KERNEL_DIR)/drivers/pit.c \
+                   $(KERNEL_DIR)/syscall/uaccess.c \
+                   $(KERNEL_DIR)/syscall/syscall.c \
                    $(KERNEL_DIR)/lib/printf.c \
                    $(KERNEL_DIR)/lib/string.c \
                    $(KERNEL_DIR)/lib/compiler_support.c
 
 KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/compiler_support.o
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
+                   $(BUILD_DIR)/kernel/arch/x86/isr.o \
                    $(BUILD_DIR)/kernel/core/main.o \
                    $(BUILD_DIR)/kernel/core/panic.o \
+                   $(BUILD_DIR)/kernel/core/exception.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt.o \
+                   $(BUILD_DIR)/kernel/arch/x86/idt.o \
+                   $(BUILD_DIR)/kernel/arch/x86/irq.o \
                    $(BUILD_DIR)/kernel/drivers/vga.o \
                    $(BUILD_DIR)/kernel/drivers/serial.o \
+                   $(BUILD_DIR)/kernel/drivers/pic.o \
+                   $(BUILD_DIR)/kernel/drivers/pit.o \
+                   $(BUILD_DIR)/kernel/syscall/uaccess.o \
+                   $(BUILD_DIR)/kernel/syscall/syscall.o \
                    $(BUILD_DIR)/kernel/lib/printf.o \
                    $(KERNEL_LIB_OBJS)
 
@@ -342,9 +358,9 @@ $(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -388,9 +404,9 @@ $(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_test/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_TEST_ELF): $(KERNEL_TEST_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_TEST_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -421,9 +437,9 @@ $(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.c $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -DTEST_BUILD -DTEST_PANIC -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_panic/%.o: $(KERNEL_DIR)/%.S $(BOOT_DIR)/boot.inc $(BOOT_DIR)/bootinfo.inc $(KERNEL_HDRS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
-	$(CC) -m32 -I$(BOOT_DIR) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_PANIC $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+	$(CC) -m32 -I$(BOOT_DIR) $(KERNEL_INCLUDES) -c -x assembler-with-cpp -DDEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT) -DTEST_BUILD -DTEST_PANIC $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(KERNEL_PANIC_ELF): $(KERNEL_PANIC_OBJS) $(KERNEL_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(KERNEL_LDS) -o $@ $(KERNEL_PANIC_OBJS) 2>&1 | tee -a $(BUILD_DIR)/build.log

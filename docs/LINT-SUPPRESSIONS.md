@@ -16,6 +16,7 @@ All `NOLINT` annotations in MyOS must be single-line suppressions specifying an 
 | `kernel/syscall/uaccess.c:43` | `bugprone-easily-swappable-parameters` | Matches required `copy_from_user(dst, dst_size, user_src, n)` declaration. |
 | `kernel/syscall/uaccess.c:11,47,50,58` | `misc-include-cleaner` | Freestanding `<myos/errno.h>` provides errno macros instead of hosted `<errno.h>`. |
 | `kernel/syscall/syscall.c:15,47,50,53,99,115` | `misc-include-cleaner` | Freestanding `<myos/errno.h>` provides errno macros instead of hosted `<errno.h>`. |
+| `kernel/core/main.c:6,131-145,200-207` | `misc-include-cleaner` | Freestanding `<myos/errno.h>` provides errno macros instead of hosted `<errno.h>`. |
 | `kernel/lib/compiler_support.c:16` | `misc-include-cleaner` | Freestanding `memcpy` runtime symbol declared in `kcompiler.h` cannot include hosted `<string.h>`. |
 | `kernel/lib/compiler_support.c:18` | `misc-include-cleaner` | Clang-tidy attributes parameter references inside freestanding `memcpy` to hosted `<string.h>`. |
 | `kernel/lib/compiler_support.c:21` | `misc-include-cleaner` | Freestanding `memset` runtime symbol declared in `kcompiler.h` cannot include hosted `<string.h>`. |

@@ -14,5 +14,5 @@ Jumping to kernel
 MyOS kernel v0.1
 *** KERNEL PANIC ***
 test panic 42
-Location: kernel/core/main.c:131
+Location: kernel/core/main.c:260
 System halted.
