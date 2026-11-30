@@ -36,13 +36,19 @@
 
 ## Applies to the Current 32-bit i386/QEMU Target
 
-### Malicious User Program
-- **Capability-based syscalls**: No ambient authority; every operation requires a capability
-- **copy_from_user / copy_to_user**: All user pointers validated, bounded, fault-safe
-- **W^X enforcement**: No writable+executable pages; explicit W-to-X transitions required, no dual mapping
-- **Stack canaries** (Phase B): Detect/prevent ROP
-- **KASLR** (Phase B): Randomize kernel and module base addresses
-- **Seccomp-like syscall filtering**: Per-process syscall allowlist via capabilities
+### Malicious User Program & System Call Attack Surface (Experiment 5a+)
+- **Attack surface (`int $0x80`)**: Untrusted callers control `EAX` (syscall number), `EBX..EBP` (arguments), pointers (`buf`), and sizes (`len`). Without strict mediation, a malicious caller can trigger out-of-bounds dispatch table reads, **confused deputy** memory disclosure (`sys_write` reading kernel memory/secrets), kernel memory corruption, or integer-overflow bypasses (`addr + len` wraparound).
+- **Mitigations implemented in Experiment 5a**:
+  - **Syscall number bounds check**: `syscall_dispatch()` rejects `num == 0` (`SYS_INVALID`), `num >= SYS_MAX`, or `NULL` handlers with `-ENOSYS` before indexing `s_syscall_table`.
+  - **Strict pointer & length validation (`uaccess_range_ok` / `copy_from_user`)**: Rejects `NULL`, `low >= high`, `addr < UACCESS_LOW`, `addr > UACCESS_HIGH`, and uses `__builtin_add_overflow` (`ksafe_add_uptr`) so `addr + len` wraparound is rejected with `-EFAULT`. No kernel code outside `copy_from_user()` dereferences user pointers.
+  - **Bounded stack staging**: `sys_write()` validates `fd` (`1` or `2` only -> `-EBADF`), caps `len <= MAX_WRITE_LEN` (`4096` -> `-EINVAL`), and copies in `256`-byte chunks via `copy_from_user()` to prevent kernel stack overflow.
+  - **Interrupt gate `IF=0` on entry**: IDT vector `0x80` uses a 32-bit Interrupt Gate so interrupts stay disabled during trapframe setup.
+- **Mitigations pending (Experiments 5b, 6+, 13+)**:
+  - **Privilege separation (Exp 5b)**: Move user callers to ring 3 (`CPL=3`), add TSS `ESP0`, and restrict `UACCESS_LOW..HIGH` to user-mode address segments.
+  - **Page-level isolation & fault-safe copy (Exp 13)**: Enforce user/supervisor PTE bits, W^X (no writable+executable pages), and fault-table recovery on `copy_from_user`/`copy_to_user`.
+  - **Double-fault TSS / guard pages (Hardening)**: Separate stack for `#DF` so kernel stack overflow cannot triple-fault.
+  - **Capability-based syscalls & filtering (Exp 10+)**: No ambient authority; per-process capability allowlists.
+  - **Stack canaries & KASLR** (Phase B): Prevent/detect ROP and randomize kernel layout.
 
 ### Malicious Disk Image
 - **Signed boot chain**: Stage-1 verifies stage-2, stage-2 verifies kernel (Phase B)
