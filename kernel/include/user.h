@@ -64,6 +64,11 @@ __attribute__((noreturn)) void user_exit(int status);
 bool user_is_running(void);
 uint32_t user_deadline(void);
 
+const struct user_image *user_hello_image(void);
+#ifdef TEST_USER_SUITE
+const struct user_image *user_evil_images(size_t *count_out);
+#endif
+
 int usermode_enter_asm(uint32_t entry_eip, uint32_t user_esp);
 __attribute__((noreturn)) void usermode_return_asm(int status);
 

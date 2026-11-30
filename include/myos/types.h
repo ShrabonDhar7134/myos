@@ -89,7 +89,7 @@ typedef int32_t clockid_t;
 struct timespec {
     int64_t  tv_sec;
     int32_t  tv_nsec;
-    int32_t  __pad;  /* explicit padding for 16-byte alignment */
+    int32_t  pad;    /* explicit padding for 16-byte alignment */
 };
 _Static_assert(sizeof(struct timespec) == 16, "timespec must be 16 bytes");
 
@@ -106,12 +106,12 @@ struct stat {
     int32_t  st_blksize;
     int32_t  st_blocks;
     int64_t  st_atime;
-    int32_t  __pad1;
+    int32_t  pad1;
     int64_t  st_mtime;
-    int32_t  __pad2;
+    int32_t  pad2;
     int64_t  st_ctime;
-    int32_t  __pad3;
-    int32_t  __unused[2];
+    int32_t  pad3;
+    int32_t  unused[2];
 };
 _Static_assert(sizeof(struct stat) == 88, "stat must be 88 bytes");
 
@@ -134,6 +134,6 @@ struct rusage {
     int64_t ru_nvcsw;
     int64_t ru_nivcsw;
 };
-_Static_assert(sizeof(struct rusage) == 160, "rusage must be 160 bytes");
+_Static_assert(sizeof(struct rusage) == 144, "rusage must be 144 bytes");
 
 #endif /* MYOS_TYPES_H */

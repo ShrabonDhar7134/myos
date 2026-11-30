@@ -1,8 +1,8 @@
 /*
  * MyOS Kernel Self-Test System Call Wrappers (int $0x80)
  *
- * Used ONLY by kernel self-tests in Experiment 5a to exercise the real int 0x80
- * trap path from ring 0. Experiment 5b moves these wrappers to user/libmyos/.
+ * Kernel-private copy used ONLY by ring-0 self-tests to exercise the int 0x80
+ * trap path from ring 0. Userland syscall wrappers live in user/libmyos/.
  */
 
 #ifndef MYOS_ARCH_X86_SYSCALL_CALL_H

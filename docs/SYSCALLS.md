@@ -36,7 +36,7 @@ All types defined in `<myos/types.h>` (shared ABI header):
 struct timespec {
     int64_t  tv_sec;   /* seconds */
     int32_t  tv_nsec;  /* nanoseconds [0, 1e9) */
-    int32_t  __pad;    /* explicit padding for 16-byte alignment */
+    int32_t  pad;      /* explicit padding for 16-byte alignment */
 };
 ```
 _Static_assert(sizeof(struct timespec) == 16)_
@@ -55,17 +55,17 @@ struct stat {
     int32_t  st_blksize;
     int32_t  st_blocks;
     int64_t  st_atime;
-    int32_t  __pad1;
+    int32_t  pad1;
     int64_t  st_mtime;
-    int32_t  __pad2;
+    int32_t  pad2;
     int64_t  st_ctime;
-    int32_t  __pad3;
-    int32_t  __unused[2];
+    int32_t  pad3;
+    int32_t  unused[2];
 };
 ```
 _Static_assert(sizeof(struct stat) == 88)_
 
-### `struct rusage` (160 bytes)
+### `struct rusage` (144 bytes)
 ```c
 struct rusage {
     struct timespec ru_utime;
@@ -86,7 +86,7 @@ struct rusage {
     int64_t ru_nivcsw;
 };
 ```
-_Static_assert(sizeof(struct rusage) == 160)_
+_Static_assert(sizeof(struct rusage) == 144)_
 
 ## Syscall Table (Experiment 5a/5b ABI)
 
