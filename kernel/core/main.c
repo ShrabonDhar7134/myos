@@ -301,10 +301,77 @@ void kmain(const struct myos_bootinfo *bootinfo)
     run_syscall_demo_and_validation();
 
     kprintf("Self-tests: PASS\n");
+
+#if defined(TEST_BUILD) && defined(TEST_TRIGGER_DIVZERO)
+    extern void trigger_divzero_test(void);
+    trigger_divzero_test();
+#elif defined(TEST_BUILD) && defined(TEST_TRIGGER_GP)
+    extern void trigger_gp_test(void);
+    trigger_gp_test();
+#else
     kprintf("Kernel halted.\n");
 
 #ifdef TEST_BUILD
     ktest_exit(0x10U);
 #endif
     hal_halt();
+#endif
 }
+
+#if defined(TEST_BUILD) && (defined(TEST_TRIGGER_DIVZERO) || defined(TEST_TRIGGER_GP))
+#define TEST_FAULT_STACK_SIZE 4096U
+extern uint8_t test_fault_stack[TEST_FAULT_STACK_SIZE];
+uint8_t test_fault_stack[TEST_FAULT_STACK_SIZE] __attribute__((aligned(16)));
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_TRIGGER_DIVZERO)
+void trigger_divzero_test(void)
+{
+    const uintptr_t stack_top = (uintptr_t)&test_fault_stack[TEST_FAULT_STACK_SIZE];
+
+    __asm__ volatile(
+        "movl %0, %%esp\n\t"
+        "pushl $0x00000202\n\t"
+        "popfl\n\t"
+        "movl $0x11111111, %%eax\n\t"
+        "movl $0x22222222, %%ebx\n\t"
+        "movl $0x00000000, %%ecx\n\t"
+        "movl $0x44444444, %%edx\n\t"
+        "movl $0x55555555, %%esi\n\t"
+        "movl $0x66666666, %%edi\n\t"
+        "movl $0x77777777, %%ebp\n\t"
+        ".global test_fault_site_div\n\t"
+        "test_fault_site_div:\n\t"
+        "divl %%ecx\n\t"
+        :
+        : "r"(stack_top)
+        : "memory");
+    hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_TRIGGER_GP)
+void trigger_gp_test(void)
+{
+    const uintptr_t stack_top = (uintptr_t)&test_fault_stack[TEST_FAULT_STACK_SIZE];
+
+    __asm__ volatile(
+        "movl %0, %%esp\n\t"
+        "pushl $0x00000202\n\t"
+        "popfl\n\t"
+        "movl $0x00000058, %%eax\n\t"
+        "movl $0x22222222, %%ebx\n\t"
+        "movl $0x33333333, %%ecx\n\t"
+        "movl $0x44444444, %%edx\n\t"
+        "movl $0x55555555, %%esi\n\t"
+        "movl $0x66666666, %%edi\n\t"
+        "movl $0x77777777, %%ebp\n\t"
+        ".global test_fault_site_gp\n\t"
+        "test_fault_site_gp:\n\t"
+        "movw %%ax, %%ds\n\t"
+        :
+        : "r"(stack_top)
+        : "memory");
+    hal_halt();
+}
+#endif
