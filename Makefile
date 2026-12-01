@@ -747,9 +747,9 @@ $(UNIT_BUILD)/test_uaccess_translate: $(UNIT_DIR)/test_uaccess_translate.c $(KER
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
-$(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
+$(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
-	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -Itests/unit $^ -o $@
 
 $(UNIT_BUILD)/test_idt_encode: $(UNIT_DIR)/test_idt_encode.c $(KERNEL_DIR)/arch/x86/idt.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)

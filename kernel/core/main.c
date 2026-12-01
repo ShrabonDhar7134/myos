@@ -12,6 +12,7 @@
 #include "arch/x86/syscall_call.h"
 #include "arch/x86/tss.h"
 #include "config.h"
+#include "core/pcb.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -35,7 +36,6 @@
 #define SYS_PATTERN_LINE_LEN    64U
 
 static struct myos_bootinfo k_bootinfo;
-
 /* Volatile probes prove .bss zeroing and .data preservation across boot. */
 static volatile uint8_t s_bss_probe[TEST_BSS_BYTES];
 static volatile uint32_t s_data_probe = TEST_DATA_MAGIC;
@@ -294,6 +294,7 @@ void kmain(const struct myos_bootinfo *bootinfo)
             (unsigned int)masks.master,
             (unsigned int)masks.slave);
 
+    proc_init();
     pit_init();
     hal_irq_enable();
 

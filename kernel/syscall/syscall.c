@@ -1,20 +1,24 @@
 /*
- * MyOS System Call Dispatcher & Core Syscalls (Experiments 5a + 5b)
+ * MyOS System Call Dispatcher & Core Syscalls (Experiments 5a + 5b + 6)
  *
  * Implements int 0x80 dispatch for:
  *   1: sys_write(fd, buf, len)
  *   2: sys_getpid()
  *   3: sys_ticks()
  *   4: sys_exit(status)
+ *   5: sys_getppid()
+ *   6: sys_procinfo(pid, user_buf, buf_len)
  */
 
 #include "syscall.h"
 #include "arch/hal.h"
 #include "arch/x86/trapframe.h"
+#include "core/pcb.h"
 #include "pit.h"
 #include "uaccess.h"
 #include "user.h"
 #include <myos/errno.h>
+#include <myos/procinfo.h>
 #include <myos/syscall.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
@@ -43,7 +47,7 @@ static struct uspace caller_uspace(const struct syscall_ctx *ctx)
 {
     if ((ctx != NULL) && ctx->from_user) {
         return (struct uspace){
-            .base = (uintptr_t)USER_BASE,
+            .base = (uintptr_t)proc_user_base(proc_current()),
             .low = (uintptr_t)USER_CODE_OFFSET,
             .high = (uintptr_t)USER_SIZE
         };
@@ -102,8 +106,7 @@ static int32_t sys_getpid_handler(const struct syscall_ctx *ctx,
 {
     (void)ctx;
     (void)args;
-    /* Kernel and single user task act as PID 0 until process abstraction arrives in Exp 6/8. */
-    return 0;
+    return (int32_t)proc_current()->pid;
 }
 
 static int32_t sys_ticks_handler(const struct syscall_ctx *ctx,
@@ -123,12 +126,53 @@ static int32_t sys_exit_handler(const struct syscall_ctx *ctx,
     user_exit(user_status_encode_exit((int)args->arg[0]));
 }
 
+static int32_t sys_getppid_handler(const struct syscall_ctx *ctx,
+                                   const struct syscall_args *args)
+{
+    (void)ctx;
+    (void)args;
+    return (int32_t)proc_current()->ppid;
+}
+
+/*
+ * Experiment 6 policy: any process may query any live PID via sys_procinfo.
+ * Flagged in docs/THREAT_MODEL.md as an information-disclosure policy to
+ * gate with per-process capabilities in Phase B.
+ */
+static int32_t sys_procinfo_handler(const struct syscall_ctx *ctx,
+                                    const struct syscall_args *args)
+{
+    const uint32_t pid = args->arg[0];
+    const uintptr_t user_buf = (uintptr_t)args->arg[1];
+    const size_t buf_len = (size_t)args->arg[2];
+    const struct uspace space = caller_uspace(ctx);
+    uintptr_t linear = 0U;
+
+    if (buf_len != sizeof(struct proc_info)) {
+        return -EINVAL;
+    }
+    if (uaccess_translate(&space, user_buf, buf_len, &linear) != 0) {
+        return -EFAULT;
+    }
+
+    const struct pcb *const target = proc_find(pid);
+    if (target == NULL) {
+        return -ESRCH;
+    }
+
+    struct proc_info info;
+    proc_fill_info(target, &info);
+    return copy_to_user(&space, user_buf, &info, sizeof(info));
+}
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
-    [SYS_INVALID] = {NULL, 0U, "invalid"},
-    [SYS_WRITE]   = {sys_write_handler, 3U, "write"},
-    [SYS_GETPID]  = {sys_getpid_handler, 0U, "getpid"},
-    [SYS_TICKS]   = {sys_ticks_handler, 0U, "ticks"},
-    [SYS_EXIT]    = {sys_exit_handler, 1U, "exit"}
+    [SYS_INVALID]  = {NULL, 0U, "invalid"},
+    [SYS_WRITE]    = {sys_write_handler, 3U, "write"},
+    [SYS_GETPID]   = {sys_getpid_handler, 0U, "getpid"},
+    [SYS_TICKS]    = {sys_ticks_handler, 0U, "ticks"},
+    [SYS_EXIT]     = {sys_exit_handler, 1U, "exit"},
+    [SYS_GETPPID]  = {sys_getppid_handler, 0U, "getppid"},
+    [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"}
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)
