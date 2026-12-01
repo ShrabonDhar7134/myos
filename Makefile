@@ -119,6 +119,11 @@ EXP05A_GP_IMAGE        := $(BUILD_DIR)/myos_exp05a_gp.img
 # Exp05b test images (hostile user-mode isolation suite)
 EXP05B_SUITE_IMAGE     := $(BUILD_DIR)/myos_exp05b_suite.img
 
+# Exp06 test images (PCB slots, kstack smash, NMI)
+EXP06_SUITE_IMAGE      := $(BUILD_DIR)/myos_exp06_suite.img
+EXP06_KSTACK_IMAGE     := $(BUILD_DIR)/myos_exp06_kstack.img
+EXP06_NMI_IMAGE        := $(BUILD_DIR)/myos_exp06_nmi.img
+
 # Default target
 .PHONY: all
 all: $(EXP03_IMAGE)
@@ -666,10 +671,23 @@ endef
 $(eval $(call EXP05A_KERNEL_RULES,divzero,-DTEST_BUILD -DTEST_TRIGGER_DIVZERO))
 $(eval $(call EXP05A_KERNEL_RULES,gp,-DTEST_BUILD -DTEST_TRIGGER_GP))
 $(eval $(call EXP05A_KERNEL_RULES,user_suite,-DTEST_BUILD -DTEST_USER_SUITE))
+$(eval $(call EXP05A_KERNEL_RULES,exp06_suite,-DTEST_BUILD -DTEST_USER_SUITE -DTEST_PCB_SLOTS))
+$(eval $(call EXP05A_KERNEL_RULES,exp06_kstack,-DTEST_BUILD -DTEST_KSTACK_SMASH))
+$(eval $(call EXP05A_KERNEL_RULES,exp06_nmi,-DTEST_BUILD -DTEST_TRIGGER_NMI))
 
 $(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
+$(BUILD_DIR)/kernel_exp06_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 
 $(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
+	cp $< $@
+
+$(EXP06_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_exp06_suite.img
+	cp $< $@
+
+$(EXP06_KSTACK_IMAGE): $(BUILD_DIR)/myos_exp05a_exp06_kstack.img
+	cp $< $@
+
+$(EXP06_NMI_IMAGE): $(BUILD_DIR)/myos_exp05a_exp06_nmi.img
 	cp $< $@
 
 .PHONY: kernel kernel-skeleton
@@ -745,7 +763,7 @@ UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)
                $(UNIT_BUILD)/test_syscall_table \
                $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe \
                $(UNIT_BUILD)/test_gdt_user $(UNIT_BUILD)/test_tss \
-               $(UNIT_BUILD)/test_user_status
+               $(UNIT_BUILD)/test_user_status $(UNIT_BUILD)/test_pcb
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -791,6 +809,10 @@ $(UNIT_BUILD)/test_user_status: $(UNIT_DIR)/test_user_status.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_pcb: $(UNIT_DIR)/test_pcb.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/arch/x86/gdt.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -Itests/unit $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -805,14 +827,15 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_gdt_user
 	@$(UNIT_BUILD)/test_tss
 	@$(UNIT_BUILD)/test_user_status
+	@$(UNIT_BUILD)/test_pcb
 
 # ============================================================
 # Test targets
 # ============================================================
 
-# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06)
 .PHONY: test
-test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(USER_EVIL_ELFS)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(EXP06_SUITE_IMAGE) $(EXP06_KSTACK_IMAGE) $(EXP06_NMI_IMAGE) $(USER_EVIL_ELFS)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -828,6 +851,8 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05a.sh
 	@echo "=== Running exp05b tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp05b.sh
+	@echo "=== Running exp06 tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp06.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \

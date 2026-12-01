@@ -337,6 +337,9 @@ void kmain(const struct myos_bootinfo *bootinfo)
 #elif defined(TEST_BUILD) && defined(TEST_TRIGGER_GP)
     extern void trigger_gp_test(void);
     trigger_gp_test();
+#elif defined(TEST_BUILD) && defined(TEST_KSTACK_SMASH)
+    extern void trigger_kstack_smash_test(void);
+    trigger_kstack_smash_test();
 #else
 #if defined(TEST_BUILD) && defined(TEST_TRIGGER_NMI)
     __asm__ volatile("int $2");
@@ -409,6 +412,45 @@ void run_user_isolation_suite(void)
     zero_and_verify_user_sandbox();
     verify_kernel_canary();
     kprintf("Isolation suite done\n");
+
+#ifdef TEST_PCB_SLOTS
+    /*
+     * Keep process A as a ZOMBIE in slot 1 (0x00400000), write a 0xA5 pattern
+     * into the unused upper half of A's 1 MiB slot, run process B (which must
+     * receive lowest-free slot 2 at 0x00500000), and verify A's slot pattern is
+     * untouched after B exits.
+     */
+    struct pcb *proc_a = NULL;
+    struct pcb *proc_b = NULL;
+    const int st_a = user_run_keep_zombie(user_hello_image(), &proc_a);
+    KASSERT(st_a == 0);
+    KASSERT(proc_a != NULL);
+
+    const uint32_t base_a = proc_user_base(proc_a);
+    volatile uint8_t *const slot_a_pat =
+        (volatile uint8_t *)(uintptr_t)(base_a + USER_MAX_IMAGE);
+    for (size_t i = 0U; i < CANARY_BYTES; i++) {
+        slot_a_pat[i] = CANARY_SEED;
+    }
+
+    const int st_b = user_run_keep_zombie(user_hello_image(), &proc_b);
+    KASSERT(st_b == 0);
+    KASSERT(proc_b != NULL);
+
+    const uint32_t base_b = proc_user_base(proc_b);
+    for (size_t i = 0U; i < CANARY_BYTES; i++) {
+        if (slot_a_pat[i] != CANARY_SEED) {
+            PANIC("slot A pattern corrupted at offset %u", (unsigned int)i);
+        }
+    }
+
+    kprintf("slot bases: 0x%08x 0x%08x\n",
+            (unsigned int)base_a, (unsigned int)base_b);
+    kprintf("slot isolation OK\n");
+
+    proc_free(proc_b);
+    proc_free(proc_a);
+#endif /* TEST_PCB_SLOTS */
 }
 #endif
 
@@ -466,6 +508,17 @@ void trigger_gp_test(void)
         :
         : "r"(stack_top)
         : "memory");
+    hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_KSTACK_SMASH)
+void trigger_kstack_smash_test(void)
+{
+    struct pcb *const victim = proc_alloc("smash", 0U);
+    KASSERT(victim != NULL);
+    *(volatile uint32_t *)victim->kstack_base = 0xDEADBEEFU;
+    proc_free(victim);
     hal_halt();
 }
 #endif
