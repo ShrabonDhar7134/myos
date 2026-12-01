@@ -129,6 +129,8 @@ isr_common_stub:
     addl $4, %esp
     movl %ebx, %esp         /* restore stack pointer back to trapframe base */
 
+.global isr_return
+isr_return:
     popl %gs
     popl %fs
     popl %es

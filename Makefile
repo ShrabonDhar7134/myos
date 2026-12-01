@@ -435,6 +435,7 @@ $(USER_EMBED_SUITE_INC): $(USER_EVIL_BINS) | $(BUILD_DIR)
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
                    $(KERNEL_DIR)/arch/x86/gdt_flush.S \
                    $(KERNEL_DIR)/arch/x86/isr.S \
+                   $(KERNEL_DIR)/arch/x86/swtch.S \
                    $(KERNEL_DIR)/arch/x86/usermode.S \
                    $(KERNEL_DIR)/arch/x86/user_images.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
@@ -462,6 +463,7 @@ KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/comp
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt_flush.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
+                   $(BUILD_DIR)/kernel/arch/x86/swtch.o \
                    $(BUILD_DIR)/kernel/arch/x86/usermode.o \
                    $(BUILD_DIR)/kernel/arch/x86/user_images.o \
                    $(BUILD_DIR)/kernel/core/main.o \
@@ -807,7 +809,7 @@ UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)
                $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe \
                $(UNIT_BUILD)/test_gdt_user $(UNIT_BUILD)/test_tss \
                $(UNIT_BUILD)/test_user_status $(UNIT_BUILD)/test_pcb \
-               $(UNIT_BUILD)/test_procstate
+               $(UNIT_BUILD)/test_procstate $(UNIT_BUILD)/test_cpu_ctx
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -861,6 +863,10 @@ $(UNIT_BUILD)/test_procstate: $(UNIT_DIR)/test_procstate.c $(KERNEL_DIR)/core/pc
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -Itests/unit $^ -o $@
 
+$(UNIT_BUILD)/test_cpu_ctx: $(UNIT_DIR)/test_cpu_ctx.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -877,6 +883,7 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_user_status
 	@$(UNIT_BUILD)/test_pcb
 	@$(UNIT_BUILD)/test_procstate
+	@$(UNIT_BUILD)/test_cpu_ctx
 
 # ============================================================
 # Test targets
