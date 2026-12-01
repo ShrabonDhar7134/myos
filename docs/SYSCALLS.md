@@ -103,7 +103,7 @@ struct proc_info {
 ```
 _Static_assert(sizeof(struct proc_info) == 40)_
 
-## Syscall Table (Experiment 6 ABI)
+## Syscall Table (Experiment 7 ABI)
 
 Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 
@@ -116,20 +116,27 @@ Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 | 4 | `sys_exit` (`SYS_EXIT`) | `int status` | never (exits user context with `status & 0xFF`) | `-EPERM` (if kernel) | implemented |
 | 5 | `sys_getppid` (`SYS_GETPPID`) | `void` | `pid_t` (`current->ppid`) | none | implemented |
 | 6 | `sys_procinfo` (`SYS_PROCINFO`) | `pid_t pid, struct proc_info *buf, size_t buf_len` | `0` on success | `-EINVAL`, `-ESRCH`, `-EFAULT` | implemented |
+| 7 | `sys_sleep` (`SYS_SLEEP`) | `uint32_t ticks` | `0` on success | `-EPERM` (if kernel), `-EINVAL` (`ticks > MAX_SLEEP_TICKS`) | implemented |
+| 8 | `sys_yield` (`SYS_YIELD`) | `void` | `0` on success | `-EPERM` (if kernel) | implemented |
 
 Constants:
 - `SYSCALL_VECTOR = 0x80`
-- `SYS_MAX = 7`
+- `SYS_MAX = 9`
 - `MAX_WRITE_LEN = 4096`
+- `MAX_SLEEP_TICKS = 1000`
 
-## Future Planned Syscalls (Experiments 6–14)
+Notes on Experiment 7 syscalls:
+- `sys_sleep(0)` returns `0` immediately and counts as a yield (`PREEMPT` -> `DISPATCH`).
+- `sys_sleep(ticks)` for `1 <= ticks <= MAX_SLEEP_TICKS` transitions `RUNNING -> BLOCKED` (`BLOCK`), wakes on PIT IRQ0 (`WAKE`), transitions `READY -> RUNNING` (`DISPATCH`), and returns `0`.
+- `sys_sleep` and `sys_yield` called from ring 0 (`from_user == false`) return `-EPERM` because kernel PID `0` cannot block or be preempted.
+
+## Future Planned Syscalls (Experiments 8–14)
 
 | Number | Name | Args | Return | Capability Required | Status |
 |--------|------|------|--------|---------------------|--------|
 | (TBD) | sys_fork | void | pid_t / 0 / -err | CAP_PROC_FORK | planned |
 | (TBD) | sys_execve | const char *path, char *const argv[], char *const envp[] | int / -err | CAP_PROC_EXEC | planned |
 | (TBD) | sys_wait4 | pid_t pid, int *wstatus, int options, struct rusage *rusage | pid_t / -err | CAP_PROC_WAIT | planned |
-| (TBD) | sys_yield | void | 0 | none | planned |
 | (TBD) | sys_cap_create | cap_type_t type, uint32_t rights, uint32_t param1, uint32_t param2 | cap_t / -err | CAP_CAP_CREATE | planned |
 | (TBD) | sys_cap_invoke | cap_t cap, uint32_t op, void *args, size_t arglen | int / -err | (cap-dependent) | planned |
 | (TBD) | sys_cap_delete | cap_t cap | int / -err | CAP_CAP_DELETE | planned |
