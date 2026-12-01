@@ -14,11 +14,13 @@
 #include "arch/hal.h"
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "pit.h"
 #include "uaccess.h"
 #include "user.h"
 #include <myos/errno.h>
 #include <myos/procinfo.h>
+#include <myos/procstate.h>
 #include <myos/syscall.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
@@ -165,6 +167,67 @@ static int32_t sys_procinfo_handler(const struct syscall_ctx *ctx,
     return copy_to_user(&space, user_buf, &info, sizeof(info));
 }
 
+static int32_t sys_yield_handler(const struct syscall_ctx *ctx,
+                                 const struct syscall_args *args)
+{
+    (void)args;
+    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
+        return -EPERM;
+    }
+
+    struct pcb *const p = proc_current();
+    (void)proc_apply_event(p, PROC_EV_PREEMPT);
+    /* Experiment 9 replaces this immediate re-dispatch with the scheduler. */
+    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    return 0;
+}
+
+static int32_t sys_sleep_handler(const struct syscall_ctx *ctx,
+                                 const struct syscall_args *args)
+{
+    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
+        return -EPERM;
+    }
+
+    const uint32_t ticks = args->arg[0];
+    if (ticks > MAX_SLEEP_TICKS) {
+        return -EINVAL;
+    }
+    if (ticks == 0U) {
+        return sys_yield_handler(ctx, args);
+    }
+
+    struct pcb *const p = proc_current();
+    const uint32_t now = pit_ticks();
+    uint32_t wake = now + ticks;
+    if (wake == 0U) {
+        wake = 1U;
+    }
+
+    p->wait_reason = (uint32_t)PROC_WAIT_SLEEP;
+    p->wake_tick = wake;
+    (void)proc_apply_event(p, PROC_EV_BLOCK);
+
+    /*
+     * Block on this process's own 8 KiB kernel stack (ADR-020).
+     * Because the CPU is already at CPL=0 inside the syscall, when IRQ0 fires
+     * during hlt there is NO privilege-level stack switch via TSS.esp0: the
+     * CPU pushes the 3-dword ring-0 frame (EFLAGS, CS=0x08, EIP) directly onto
+     * this same kernel stack below the syscall frame. Interrupts must be
+     * disabled again before returning to isr_common_stub's iret so DISPATCH
+     * and trapframe unwind execute atomically with IF=0.
+     */
+    while (p->state == (uint32_t)PROC_BLOCKED) {
+        hal_irq_enable();
+        hal_wait_for_interrupt();
+        __asm__ volatile("" : : : "memory");
+    }
+    hal_irq_disable();
+
+    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    return 0;
+}
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_INVALID]  = {NULL, 0U, "invalid"},
     [SYS_WRITE]    = {sys_write_handler, 3U, "write"},
@@ -172,7 +235,9 @@ static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_TICKS]    = {sys_ticks_handler, 0U, "ticks"},
     [SYS_EXIT]     = {sys_exit_handler, 1U, "exit"},
     [SYS_GETPPID]  = {sys_getppid_handler, 0U, "getppid"},
-    [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"}
+    [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"},
+    [SYS_SLEEP]    = {sys_sleep_handler, 1U, "sleep"},
+    [SYS_YIELD]    = {sys_yield_handler, 0U, "yield"}
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)

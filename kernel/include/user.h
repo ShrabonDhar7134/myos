@@ -57,7 +57,6 @@ _Static_assert(offsetof(struct kernel_ctx, eflags) == KCTX_OFF_EFLAGS, "kctx.efl
 _Static_assert(sizeof(struct kernel_ctx) == KCTX_SIZE, "struct kernel_ctx size");
 
 extern struct kernel_ctx g_kernel_ctx;
-extern volatile uint32_t g_user_deadline;
 extern volatile bool g_user_running;
 
 int user_run(const struct user_image *img);
@@ -66,7 +65,6 @@ int user_run_keep_zombie(const struct user_image *img, struct pcb **pcb_out);
 #endif
 __attribute__((noreturn)) void user_exit(int status);
 bool user_is_running(void);
-uint32_t user_deadline(void);
 
 const struct user_image *user_hello_image(void);
 const struct user_image *user_psdemo_image(void);

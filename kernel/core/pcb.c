@@ -632,7 +632,9 @@ void proc_account_tick(void)
         return;
     }
     struct pcb *const cur = proc_current();
-    cur->cpu_ticks++;
+    if ((cur->pid != 0U) && (cur->state == (uint32_t)PROC_RUNNING)) {
+        cur->cpu_ticks++;
+    }
     proc_check_canary(cur);
 }
 
