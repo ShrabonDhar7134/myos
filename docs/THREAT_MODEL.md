@@ -48,11 +48,18 @@
   - **Segmented 1 MiB sandbox & offset translation (`ADR-013`)**: User segments span `[0x00400000, 0x00500000)` with `[0, 0x1000)` unused as a `NULL` guard; `uaccess_translate()` checks `[USER_CODE_OFFSET, USER_SIZE]` and overflow-checks `USER_BASE + addr` and `lin + len` before `copy_from_user`/`copy_to_user`.
   - **Sandbox scrubbing**: `user_run()` zeroes the full 1 MiB user region before loading each binary so prior runs cannot leak secrets.
   - **Fault & CPU-DoS containment**: Ring-3 exceptions print a one-line `USER FAULT` diagnostic and unwind cleanly via `user_exit(0x100 | vector)` instead of panicking the kernel; the 100 Hz PIT watchdog terminates infinite loops after `50` ticks (`0x200`).
-- **Remaining gaps & mitigations pending (Experiments 6+, 13+, Hardening)**:
-  - **Single contiguous region / no paging (Exp 13)**: Segmentation provides one flat 1 MiB region without per-page `R/W/X` protection (`W^X` missing, code and data share the same segment, no read-only `.rodata`, and no unmapped guard page between user data and stack).
-  - **No per-process isolation yet (Exp 6–9, 13)**: Single active user sandbox; concurrent processes with separate page directories and PCBs arrive later.
-  - **Double-fault (`#DF`) runs on the current kernel stack (Hardening)**: Kernel stack overflow still triple-faults until guard pages and a separate `#DF` TSS/task gate are added.
-  - **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Stack canaries / KASLR (Phase B)**.
+- **Mitigations implemented in Experiment 6**:
+  - **PCB integrity checks (`PCB_MAGIC`)**: Every PCB accessor validates `magic == PCB_MAGIC`, slot ownership, and legal state (`PANIC` on tampering or use-after-free).
+  - **Kernel stack overflow canary (`KSTACK_CANARY = 0x4B53544B`)**: Each process's 8 KiB kernel stack (and boot stack) carries a bottom canary verified on PIT IRQ0 ticks, exit, and `proc_free()`.
+  - **Per-process slot isolation & zeroing**: Slots `1..15` occupy disjoint 1 MiB windows (`0x00400000 + (k - 1) * 0x100000`), and `user_run()` zeroes only the target slot before loading an image.
+  - **Sanitized `sys_procinfo` ABI & bounds validation**: Validates `buf_len == sizeof(struct proc_info)` (`40`) and `uaccess_translate()` before PID lookup, zero-initializes `struct proc_info` (`reserved0 == 0` and zero-padded `name`), and never modifies the user buffer on error.
+  - **Wrap-safe watchdog (`ticks_after`) & NMI containment**: Modular tick comparisons survive 32-bit wraparound; hardware NMI (vector 2) returns via `iret` without killing ring-3 programs.
+- **Remaining gaps & mitigations pending (Experiments 7+, 13+, Hardening)**:
+  - **Information disclosure in `sys_procinfo` (Phase B capabilities)**: Currently any ring-3 process may query any live PID (`0..N`) for its `ppid`, `state`, `cpu_ticks`, `created_tick`, and `name`. Must be gated by per-process capabilities (`caps` field) / ownership checks in Phase B.
+  - **Single contiguous region / no paging (Exp 13)**: Segmentation provides one flat 1 MiB region per slot without per-page `R/W/X` protection (`W^X` missing, code and data share the same segment, no read-only `.rodata`, and no unmapped guard page between user data and stack).
+  - **Canary cannot catch large stack skips; `#DF` runs on current stack (Exp 13 / Hardening)**: Only paging guard pages and a separate `#DF` TSS task gate stop overflows that skip past `kstack_base` before a tick.
+  - **Single active user process at a time (Exp 9)**: Cooperative/preemptive context switching and multi-process concurrency arrive in Experiment 9; paging in Experiment 13.
+  - **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Compiler stack protector / KASLR (Phase B)**.
 
 ### Malicious Disk Image
 - **Signed boot chain**: Stage-1 verifies stage-2, stage-2 verifies kernel (Phase B)
