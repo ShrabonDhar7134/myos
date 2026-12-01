@@ -8,7 +8,9 @@
  */
 
 #include "core/pcb.h"
+#include "arch/hal.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -507,6 +509,22 @@ void proc_free(struct pcb *p)
     }
 
     (void)proc_apply_event(p, ev);
+}
+
+__attribute__((noreturn)) void proc_exit_current(int status)
+{
+    hal_irq_disable();
+    struct pcb *const p = proc_current();
+    if ((p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        PANIC("proc_exit_current called without RUNNING user process");
+    }
+
+    p->exit_status = (int32_t)status;
+    const enum proc_event ev =
+        (status < USER_STATUS_FAULT_BASE) ? PROC_EV_EXIT : PROC_EV_KILL;
+    (void)proc_apply_event(p, ev);
+    sched();
+    hal_halt();
 }
 
 void proc_wake_expired(void)

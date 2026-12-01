@@ -4,10 +4,13 @@
 
 #include "kernel_stubs.h"
 #include "arch/hal.h"
+#include "core/pcb.h"
+#include "core/procevent.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "panic.h"
 #include "pit.h"
-#include "user.h"
+#include <myos/procstate.h>
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -30,7 +33,6 @@ uint8_t kernel_stack_bottom[16384] __attribute__((aligned(16)));
 uint8_t kernel_stack_top[1];
 
 volatile uint32_t g_ticks = 0U;
-volatile bool g_user_running = false;
 
 void test_stubs_reset(void)
 {
@@ -39,7 +41,6 @@ void test_stubs_reset(void)
     g_test_panic_msg[0] = '\0';
     g_test_ticks = 0U;
     g_ticks = 0U;
-    g_user_running = false;
     test_stubs_clear_kprintf();
 }
 
@@ -125,13 +126,18 @@ uint32_t pit_ticks(void)
     return g_test_ticks;
 }
 
-bool user_is_running(void)
+__attribute__((noreturn)) void hal_halt(void)
 {
-    return g_user_running;
+    abort();
 }
 
-__attribute__((noreturn)) void user_exit(int status)
+void sched(void)
 {
-    (void)status;
-    abort();
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const p = proc_slot(i);
+        if (p->state == (uint32_t)PROC_READY) {
+            (void)proc_apply_event(p, PROC_EV_DISPATCH);
+            return;
+        }
+    }
 }

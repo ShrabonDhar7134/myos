@@ -436,7 +436,6 @@ KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
                    $(KERNEL_DIR)/arch/x86/gdt_flush.S \
                    $(KERNEL_DIR)/arch/x86/isr.S \
                    $(KERNEL_DIR)/arch/x86/swtch.S \
-                   $(KERNEL_DIR)/arch/x86/usermode.S \
                    $(KERNEL_DIR)/arch/x86/user_images.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
@@ -465,7 +464,6 @@ KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt_flush.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
                    $(BUILD_DIR)/kernel/arch/x86/swtch.o \
-                   $(BUILD_DIR)/kernel/arch/x86/usermode.o \
                    $(BUILD_DIR)/kernel/arch/x86/user_images.o \
                    $(BUILD_DIR)/kernel/core/main.o \
                    $(BUILD_DIR)/kernel/core/panic.o \

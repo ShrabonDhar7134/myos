@@ -79,8 +79,8 @@ void gdt_set_tss(uint32_t base, uint32_t limit)
 /*
  * Rewrite GDT entries 3 (USER_CS) and 4 (USER_DS) to the per-process slot
  * physical base with interrupts disabled. A GDT descriptor change takes effect
- * on the next segment register load (DS/ES/FS/GS load and iret CS/SS load in
- * usermode_enter_asm right before entering ring 3).
+ * on the next segment register load (DS/ES/FS/GS pop and iret CS/SS pop in
+ * isr_return / proc_first_entry right before entering ring 3).
  */
 void gdt_set_user_base(uint32_t base)
 {

@@ -13,6 +13,7 @@
 #include "config.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -255,7 +256,6 @@ void kmain(const struct myos_bootinfo *bootinfo)
     KASSERT(bootinfo->magic == MYOS_BOOTINFO_MAGIC);
 
     kprintf("MyOS kernel v0.1\n");
-
 #if defined(TEST_BUILD) && defined(TEST_PANIC)
     PANIC("test panic %d", 42);
 #endif
@@ -484,6 +484,8 @@ void run_user_isolation_suite(void)
             (unsigned int)base_a, (unsigned int)base_b);
     kprintf("slot isolation OK\n");
 
+    sched_set_keep_zombie(proc_b->slot, false);
+    sched_set_keep_zombie(proc_a->slot, false);
     proc_free(proc_b);
     proc_free(proc_a);
 #endif /* TEST_PCB_SLOTS */

@@ -89,6 +89,7 @@ _Static_assert(sizeof(struct proc_trace_entry) == 20, "struct proc_trace_entry m
 void proc_init(void);
 struct pcb *proc_alloc(const char *name, uint32_t ppid);
 void proc_free(struct pcb *p);
+__attribute__((noreturn)) void proc_exit_current(int status);
 
 int proc_apply_event(struct pcb *p, enum proc_event ev);
 void proc_check_invariants(void);

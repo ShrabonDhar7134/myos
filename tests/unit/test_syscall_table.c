@@ -211,7 +211,6 @@ int main(void)
     assert(uproc != NULL);
     (void)proc_apply_event(uproc, PROC_EV_ADMIT);
     (void)proc_apply_event(uproc, PROC_EV_DISPATCH);
-    g_user_running = true;
 
     tf.cs = USER_CS;
     tf.eax = SYS_SLEEP;
@@ -233,7 +232,6 @@ int main(void)
     syscall_dispatch(&tf);
     assert((int32_t)tf.eax == 0);
 
-    g_user_running = false;
     (void)proc_apply_event(uproc, PROC_EV_EXIT);
     proc_free(uproc);
 

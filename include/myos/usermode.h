@@ -21,6 +21,7 @@
 #define USER_CS                 0x1BU   /* GDT[3] (0x18) | RPL 3 */
 #define USER_DS                 0x23U   /* GDT[4] (0x20) | RPL 3 */
 #define TSS_SELECTOR            0x28U   /* GDT[5] (0x28) | RPL 0 */
+#define USER_INITIAL_EFLAGS     0x00000202U /* IF=1, IOPL=0, reserved bit 1=1 */
 
 /* user_run() exit status encoding */
 #define USER_STATUS_EXIT_MASK   0x00FF
