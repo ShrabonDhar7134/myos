@@ -26,8 +26,8 @@ make run-headless # QEMU headless with serial log + debug exit
 make debug        # QEMU paused (-m 128M), attach with: gdb -x scripts/gdb-init
 make gdb          # Run gdb from repo root with scripts/gdb-init
 make unit         # Host unit tests (ASan + UBSan)
-make test         # All tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07)
-make lint         # Static analysis (cppcheck + clang-tidy + state-write check) on C sources
+make test         # All tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07 + exp08a)
+make lint         # Static analysis (cppcheck + clang-tidy + state-write + sched-rules check) on C sources
 make clean        # Remove build/
 ```
 
@@ -58,7 +58,7 @@ build/          # Build output (gitignored)
 - [ARCHITECTURE](docs/ARCHITECTURE.md) — Layered diagram, memory map, HAL
 - [BOOT-PROTOCOL](docs/BOOT-PROTOCOL.md) — Stage 2 to kernel `_kentry` handoff ABI and BootInfo contract
 - [THREAT_MODEL](docs/THREAT_MODEL.md) — Assets, attackers, mitigations
-- [DECISIONS](docs/DECISIONS.md) — ADR-001 through ADR-020
+- [DECISIONS](docs/DECISIONS.md) — ADR-001 through ADR-024
 - [SYSCALLS](docs/SYSCALLS.md) — Syscall table and i386 ABI
 - [EXP03-BOOTLOADER](docs/EXP03-BOOTLOADER.md) — Experiment 3 bootloader guide
 - [EXP04-PROTECTED-MODE](docs/EXP04-PROTECTED-MODE.md) — Experiment 4a protected mode guide
@@ -67,11 +67,12 @@ build/          # Build output (gitignored)
 - [EXP05B-USER-MODE](docs/EXP05B-USER-MODE.md) — Experiment 5b ring-3 user mode, TSS, segmented sandbox, and fault containment guide
 - [EXP06-PCB](docs/EXP06-PCB.md) — Experiment 6 Process Control Block, process table, and `sys_procinfo` guide
 - [EXP07-STATE-MACHINE](docs/EXP07-STATE-MACHINE.md) — Experiment 7 Process State Machine, invariants, trace ring, and `sys_sleep` / `sys_yield` guide
+- [EXP08A-SCHEDULER-CORE](docs/EXP08A-SCHEDULER-CORE.md) — Experiment 8a cooperative scheduler core, `swtch()`, `proc_first_entry`, and FPU/SIMD isolation guide
 - [LINT-SUPPRESSIONS](docs/LINT-SUPPRESSIONS.md) — Audit of every single-line `NOLINT` suppression
 
 ## Current Phase
-**Experiment 7 Complete**: Table-driven Process State Machine (`next_state[6][10]`, `proc_apply_event()`, events in `procevent.h`, invariants `I1..I6`), 32-entry transition trace ring (`proc_trace_dump_pid()`), single-writer lint check (`scripts/check-state-writes.sh`), CPU-time watchdog (`ADR-019`), `sys_sleep` / `sys_yield` (`ADR-020`), `statedemo`, `evil_sleep`, ASan/UBSan `test_procstate`, and QEMU `exp07` tests (`exp07_kernel`, `exp07_suite`, `exp07_illegal`, `exp07_invariant`, `exp07_reap_running`).
-Next: Experiment 8 (Process Creation: `fork`/`exec`/`wait`) per [ROADMAP](docs/ROADMAP.md).
+**Experiment 8a Complete**: xv6-style cooperative scheduler core (`sched_run()` on `g_sched_ctx`, `sched()`, `sched_pick_next()`), stack-switching `swtch()` + `proc_first_entry` (`isr_return`), `proc_spawn_user()` / `proc_exit_current()` (replacing `g_kernel_ctx` / `usermode.S`), real multi-process `sys_sleep` / `sys_yield`, FPU/SIMD isolation (`CR0.EM`/`TS`, `CR4.OSFXSR` -> `evil_fpu` `#NM` / `evil_sse` `#UD`), `scripts/check-sched-rules.sh`, ASan/UBSan `test_sched` & `test_cpu_ctx`, and QEMU `exp08a` tests (`exp08a_yield`, `exp08a_sleep_yield`, `exp08a_stack_canary`, `exp08a_suite`).
+Next: Experiment 8b (`fork`/`exec`/`wait`) per [ROADMAP](docs/ROADMAP.md).
 
 **Note**: Experiments 1 and 2 are "Not for Evaluation" per the lab sheet. Tag `exp01-setup` is a historic alias and must not be deleted.
 

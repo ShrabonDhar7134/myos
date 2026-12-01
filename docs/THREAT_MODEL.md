@@ -58,12 +58,18 @@
   - **Table-driven state machine & single-writer enforcement (`ADR-018`)**: Only the 12 legal `(state, event)` entries in `s_next_state[6][10]` can transition; `proc_set_state()` is deleted and `scripts/check-state-writes.sh` fails `make lint` if any source outside `kernel/core/pcb.c` writes `->state` or `.state`. Illegal events or violations of invariants `I1..I6` immediately halt the kernel (`PANIC`).
   - **Bounded `sys_sleep` & ring-0 `-EPERM` checks**: `sys_sleep()` validates `ticks <= MAX_SLEEP_TICKS` (`1000`, `-EINVAL` above), treats `0` as `sys_yield()`, and both `sys_sleep` and `sys_yield` return `-EPERM` when invoked from ring 0 (`from_user == false`) so kernel PID `0` cannot block.
   - **CPU-time watchdog (`ADR-019`)**: `cpu_ticks` increments only when `cur->pid != 0 && cur->state == PROC_RUNNING`, preventing sleeping processes from being killed while infinite CPU loops (`evil_loop`) still terminate at `51` CPU ticks (`0x200`).
-- **Remaining gaps & mitigations pending (Experiments 8+, 13+, Hardening)**:
+- **Mitigations implemented in Experiment 8a**:
+  - **FPU/SIMD isolation & covert-channel removal (`ADR-024`)**: `sched_run()` sets `CR0.EM=1`, `CR0.TS=1` and clears `CR4.OSFXSR`, `CR4.OSXMMEXCPT` while user processes execute (and the kernel compiles with `-mgeneral-regs-only`), forcing ring-3 x87 (`fld1` -> `#NM`) and SSE (`pxor %xmm0, %xmm0` -> `#UD`) attempts to fault cleanly instead of leaking FPU/SIMD register state across context switches.
+  - **Kernel-stack canary verification on every context switch (`ADR-021`)**: `sched_run()` verifies `proc_check_canary(p)` both before `swtch(&g_sched_ctx, p->ctx)` (catching corruption while `BLOCKED`/`READY`, tested by `exp08a_stack_canary`) and immediately after `swtch` returns.
+  - **Static scheduler-encapsulation lint (`scripts/check-sched-rules.sh`)**: Fails `make lint` if `swtch()` is called outside `sched.c`, `sched()` is called outside `{sched.c, pcb.c, syscall.c}`, or `g_sched_ctx` is written outside `sched.c`.
+  - **Sleep-hold DoS mitigated**: `sys_sleep()` now calls `sched()` to yield the CPU to other `READY` processes instead of idling inside the syscall.
+- **Remaining gaps & mitigations pending (Experiments 8b+, 13+, Hardening)**:
   - **Information disclosure in `sys_procinfo` (Phase B capabilities)**: Currently any ring-3 process may query any live PID (`0..N`) for its `ppid`, `state`, `cpu_ticks`, `created_tick`, and `name`. Must be gated by per-process capabilities (`caps` field) / ownership checks in Phase B.
   - **Single contiguous region / no paging (Exp 13)**: Segmentation provides one flat 1 MiB region per slot without per-page `R/W/X` protection (`W^X` missing, code and data share the same segment, no read-only `.rodata`, and no unmapped guard page between user data and stack).
-  - **Canary cannot catch large stack skips; `#DF` runs on current stack (Exp 13 / Hardening)**: Only paging guard pages and a separate `#DF` TSS task gate stop overflows that skip past `kstack_base` before a tick.
-  - **Single active user process at a time / sleep-hold DoS (Exp 9)**: While `sys_sleep` is bounded to `MAX_SLEEP_TICKS = 1000`, no other user process runs until Experiment 9 adds cooperative/preemptive scheduling (`switch_to`); paging arrives in Experiment 13.
-  - **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Compiler stack protector / KASLR (Phase B)**.
+  - **Canary cannot catch large stack skips; `#DF` runs on current stack (Exp 13 / Hardening)**: Only paging guard pages and a separate `#DF` TSS task gate stop overflows that skip past `kstack_base` before a tick/switch.
+  - **No timer-driven preemption of user processes yet (Exp 9)**: Scheduling in Experiment 8a is cooperative (`sys_yield`, `sys_sleep`, exit/fault/watchdog); CPU-bound processes keep the CPU until they yield, block, exit, or exceed `USER_MAX_TICKS`.
+  - **No lazy FPU switching yet (Hardening)** and **single-CPU only (`ADR-022`)**: SMP will require spinlocks alongside interrupt disabling.
+  - **No `fork()`/`exec()`/`wait()` yet (Exp 8b)**, **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Compiler stack protector / KASLR (Phase B)**.
 
 ### Malicious Disk Image
 - **Signed boot chain**: Stage-1 verifies stage-2, stage-2 verifies kernel (Phase B)

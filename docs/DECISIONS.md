@@ -871,7 +871,7 @@ Accepted (Temporary until hardening phase / lazy FPU switching)
 Context switching (`swtch()`) saves and restores only general-purpose integer callee-saved registers (`EDI`, `ESI`, `EBX`, `EBP`, `EIP`, `ESP`). It does **not** save or restore x87 FPU (`ST0..ST7`), MMX, or SSE (`XMM0..XMM7`) register state. Leaving FPU/SIMD instructions enabled in ring 3 without per-process `FXSAVE`/`FXRSTOR` state isolation creates a covert channel and silent register corruption between processes: process B could read floating-point or SIMD values left behind by process A, or overwrite A's values across a yield/sleep.
 
 ## Decision
-- At kernel early initialization (`kmain()`), explicitly disable x87/MMX and SSE/SIMD execution for ring 3:
+- During scheduler execution (`sched_run()`), explicitly disable x87/MMX and SSE/SIMD execution for ring 3 (saving `CR0`/`CR4` on entry and restoring them on exit so ring-0 `exp05a` exception register dumps retain `CR0=0x00000011`):
   - Set `CR0.EM` (bit 2, Emulation) and `CR0.TS` (bit 3, Task Switched).
   - Clear `CR4.OSFXSR` (bit 9) and `CR4.OSXMMEXCPT` (bit 10).
 - Build the kernel with `-mgeneral-regs-only` (already enforced in `Makefile` `CFLAGS`) so kernel code itself never emits x87/MMX/SSE instructions.
