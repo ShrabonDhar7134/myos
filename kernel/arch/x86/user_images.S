@@ -25,4 +25,8 @@ user_img_\name\()_size:
 #include "user_embed_suite.inc"
 #endif
 
+#ifdef TEST_FPU_SUITE
+#include "user_embed_fpu.inc"
+#endif
+
 .section .note.GNU-stack,"",@progbits

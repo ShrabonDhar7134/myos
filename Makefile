@@ -337,12 +337,14 @@ USER_STATEDEMO_ELF := $(USER_BUILD)/statedemo.elf
 USER_STATEDEMO_BIN := $(USER_BUILD)/statedemo.bin
 USER_EMBED_PROD_INC  := $(USER_BUILD)/user_embed_prod.inc
 USER_EMBED_SUITE_INC := $(USER_BUILD)/user_embed_suite.inc
+USER_EMBED_FPU_INC   := $(USER_BUILD)/user_embed_fpu.inc
 
 USER_ASM_EVIL_NAMES := evil_cli evil_out evil_seg evil_kmem evil_edge \
                        evil_int21 evil_div0 evil_stack evil_loop
+USER_FPU_NAMES      := evil_fpu evil_sse
 USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls evil_procinfo evil_sleep
-USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES))
-USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES))
+USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
+USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
 
 .SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_STATEDEMO_ELF) $(USER_EVIL_ELFS)
 
@@ -421,10 +423,17 @@ $(USER_EMBED_PROD_INC): $(USER_HELLO_BIN) $(USER_PSDEMO_BIN) $(USER_STATEDEMO_BI
 	@printf 'EMBED_USER_IMG psdemo, "%s"\n' "$(USER_PSDEMO_BIN)" >> $@
 	@printf 'EMBED_USER_IMG statedemo, "%s"\n' "$(USER_STATEDEMO_BIN)" >> $@
 
-$(USER_EMBED_SUITE_INC): $(USER_EVIL_BINS) | $(BUILD_DIR)
+$(USER_EMBED_SUITE_INC): $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES)) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	@: > $@
 	@for name in $(USER_EVIL_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+$(USER_EMBED_FPU_INC): $(patsubst %,$(USER_BUILD)/%.bin,$(USER_FPU_NAMES)) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_FPU_NAMES); do \
 		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
 	done
 
@@ -706,10 +715,12 @@ $(eval $(call EXP05A_KERNEL_RULES,exp07_suite,-DTEST_BUILD -DTEST_USER_SUITE -DT
 $(eval $(call EXP05A_KERNEL_RULES,exp07_illegal,-DTEST_BUILD -DTEST_ILLEGAL_TRANSITION))
 $(eval $(call EXP05A_KERNEL_RULES,exp07_invariant,-DTEST_BUILD -DTEST_BREAK_INVARIANT))
 $(eval $(call EXP05A_KERNEL_RULES,exp07_reap_running,-DTEST_BUILD -DTEST_REAP_RUNNING))
+$(eval $(call EXP05A_KERNEL_RULES,exp08a_suite,-DTEST_BUILD -DTEST_USER_SUITE -DTEST_PCB_SLOTS -DTEST_STATE_TRACE -DTEST_FPU_SUITE))
 
 $(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 $(BUILD_DIR)/kernel_exp06_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 $(BUILD_DIR)/kernel_exp07_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
+$(BUILD_DIR)/kernel_exp08a_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC) $(USER_EMBED_FPU_INC)
 
 $(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
 	cp $< $@

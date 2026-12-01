@@ -278,6 +278,7 @@ void kmain(const struct myos_bootinfo *bootinfo)
 
     gdt_init();
     kprintf("GDT loaded (CS=0x08 DS=0x10)\n");
+    hal_disable_fpu_simd();
 
 #if CONFIG_BOOT_SELFTESTS
     run_kernel_selftests();

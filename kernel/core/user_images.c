@@ -65,8 +65,16 @@ DECLARE_EVIL_SYM(evil_loop);
 DECLARE_EVIL_SYM(evil_syscalls);
 DECLARE_EVIL_SYM(evil_procinfo);
 DECLARE_EVIL_SYM(evil_sleep);
+#ifdef TEST_FPU_SUITE
+DECLARE_EVIL_SYM(evil_fpu);
+DECLARE_EVIL_SYM(evil_sse);
+#endif
 
+#ifdef TEST_FPU_SUITE
+#define EVIL_IMAGE_COUNT 14U
+#else
 #define EVIL_IMAGE_COUNT 12U
+#endif
 
 static struct user_image s_evil_images[EVIL_IMAGE_COUNT];
 
@@ -92,6 +100,10 @@ const struct user_image *user_evil_images(size_t *count_out)
     INIT_EVIL_ENTRY(9U, evil_syscalls, "evil_syscalls");
     INIT_EVIL_ENTRY(10U, evil_procinfo, "evil_procinfo");
     INIT_EVIL_ENTRY(11U, evil_sleep, "evil_sleep");
+#ifdef TEST_FPU_SUITE
+    INIT_EVIL_ENTRY(12U, evil_fpu, "evil_fpu");
+    INIT_EVIL_ENTRY(13U, evil_sse, "evil_sse");
+#endif
 
     if (count_out != NULL) {
         *count_out = EVIL_IMAGE_COUNT;

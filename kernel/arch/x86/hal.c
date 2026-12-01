@@ -1,6 +1,7 @@
 /*
  * MyOS x86 Hardware Abstraction Layer (HAL) Implementation
- * Ref: Intel 64 and IA-32 SDM Vol. 2 (IN/OUT/CLI/HLT instructions)
+ * Ref: Intel 64 and IA-32 SDM Vol. 2 (IN/OUT/CLI/HLT instructions),
+ *      Vol. 3A Section 2.5 (Control Registers CR0/CR4 for x87 FPU and SSE).
  */
 
 #include "arch/hal.h"
@@ -9,7 +10,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define HAL_EFLAGS_IF 0x00000200U
+#define HAL_EFLAGS_IF       0x00000200U
+#define HAL_CR0_EM          (1U << 2U)  /* Emulation: x87 FPU raises #NM (vector 7) */
+#define HAL_CR0_TS          (1U << 3U)  /* Task Switched: FPU/MMX raises #NM (vector 7) */
+#define HAL_CR4_OSFXSR      (1U << 9U)  /* Clear so SSE/SSE2 raises #UD (vector 6) */
+#define HAL_CR4_OSXMMEXCPT  (1U << 10U) /* Clear unmasked SIMD FP exception support */
 
 static bool s_console_quiet = false;
 
@@ -69,6 +74,26 @@ void hal_wait_for_interrupt(void)
     /* sti enables interrupts after the following instruction (hlt), making the
      * enable+sleep transition atomic so an IRQ cannot race before hlt. */
     __asm__ volatile("sti; hlt" : : : "memory");
+}
+
+void hal_disable_fpu_simd(void)
+{
+    /*
+     * Intel SDM Vol. 3A Section 2.5 & Table 2-2:
+     *   - CR0.EM=1 and CR0.TS=1: x87/MMX instructions raise #NM (vector 7).
+     *   - CR4.OSFXSR=0 and CR4.OSXMMEXCPT=0 (with CR0.EM=1): SSE instructions
+     *     raise #UD (vector 6).
+     */
+    uint32_t cr0 = 0U;
+    uint32_t cr4 = 0U;
+
+    __asm__ volatile("movl %%cr0, %0" : "=r"(cr0));
+    cr0 |= (HAL_CR0_EM | HAL_CR0_TS);
+    __asm__ volatile("movl %0, %%cr0" : : "r"(cr0) : "memory");
+
+    __asm__ volatile("movl %%cr4, %0" : "=r"(cr4));
+    cr4 &= ~(HAL_CR4_OSFXSR | HAL_CR4_OSXMMEXCPT);
+    __asm__ volatile("movl %0, %%cr4" : : "r"(cr4) : "memory");
 }
 
 void hal_serial_init(void)
