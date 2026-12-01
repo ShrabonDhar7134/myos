@@ -80,6 +80,16 @@ int sys_procinfo(pid_t pid, struct proc_info *buf, size_t buf_len)
                          (uint32_t)buf_len);
 }
 
+int sys_sleep(uint32_t ticks)
+{
+    return (int)syscall1(SYS_SLEEP, ticks);
+}
+
+int sys_yield(void)
+{
+    return (int)syscall0(SYS_YIELD);
+}
+
 size_t user_strlen(const char *s)
 {
     size_t n = 0U;

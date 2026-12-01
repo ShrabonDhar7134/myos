@@ -317,6 +317,13 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("User program exited with status %d\n", psdemo_status);
     KASSERT(psdemo_status == 0);
 
+    const int statedemo_status = user_run(user_statedemo_image());
+    kprintf("User program exited with status %d\n", statedemo_status);
+    KASSERT(statedemo_status == 0);
+
+    kprintf("State trace for pid 3:\n");
+    proc_trace_dump_pid(3U);
+
     proc_dump();
     kprintf("Processes created: %u (next pid %u)\n",
             (unsigned int)proc_created_count(),
