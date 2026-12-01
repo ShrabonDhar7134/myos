@@ -36,12 +36,7 @@ struct aspace {
     uint32_t initial_user_esp;  /* Initial ring-3 stack pointer offset (Exp 6/8) */
 };
 
-/*
- * Saved kernel-mode CPU context for software context switching (Exp 9).
- */
-struct cpu_ctx {
-    uint32_t esp;               /* Saved kernel ESP across context switch (Exp 9) */
-};
+struct cpu_ctx;
 
 /*
  * Kernel-private Process Control Block (one per process slot in proc_table).
@@ -56,7 +51,7 @@ struct pcb {
     uint32_t caps;              /* Capability bitmask (CAP_NONE=0; enforced in Phase B) */
     uint32_t slot;              /* Index [0..MAX_PROCS-1] in proc_table (Exp 6+) */
     struct aspace aspace;       /* Process memory window / page-dir info (Exp 6/13) */
-    struct cpu_ctx cpu_ctx;     /* Saved kernel context for scheduler switch (Exp 9) */
+    struct cpu_ctx *ctx;        /* Saved kernel context pointer on kstack (Exp 8a+) */
     uintptr_t kstack_base;      /* Lowest address of kernel stack; holds KSTACK_CANARY (Exp 6+) */
     uintptr_t kstack_top;       /* Top of kernel stack loaded into TSS.esp0 (Exp 6+) */
     uint32_t created_tick;      /* PIT tick counter when proc_alloc() created PCB (Exp 6+) */
@@ -81,9 +76,9 @@ struct proc_trace_entry {
 
 _Static_assert(offsetof(struct pcb, state) == 12, "pcb.state offset");
 _Static_assert(offsetof(struct pcb, aspace) == 44, "pcb.aspace offset");
-_Static_assert(offsetof(struct pcb, cpu_ctx) == 60, "pcb.cpu_ctx offset");
-_Static_assert(offsetof(struct pcb, kstack_base) == 64, "pcb.kstack_base offset");
 #if defined(__i386__)
+_Static_assert(offsetof(struct pcb, ctx) == 60, "pcb.ctx offset on i386");
+_Static_assert(offsetof(struct pcb, kstack_base) == 64, "pcb.kstack_base offset on i386");
 _Static_assert(sizeof(struct pcb) == 112, "struct pcb must be 112 bytes on i386");
 _Static_assert(offsetof(struct pcb, wake_tick) == 88, "pcb.wake_tick offset on i386");
 _Static_assert(offsetof(struct pcb, wait_reason) == 92, "pcb.wait_reason offset on i386");
@@ -102,6 +97,8 @@ void proc_wake_expired(void);
 struct pcb *proc_find(uint32_t pid);
 struct pcb *proc_current(void);
 void proc_set_current(struct pcb *p);
+const struct pcb *proc_table_raw(void);
+struct pcb *proc_slot(uint32_t slot);
 uint32_t proc_user_base(const struct pcb *p);
 void proc_check_canary(const struct pcb *p);
 void proc_account_tick(void);

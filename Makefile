@@ -442,6 +442,7 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
                    $(KERNEL_DIR)/core/exception.c \
                    $(KERNEL_DIR)/core/pcb.c \
+                   $(KERNEL_DIR)/core/sched.c \
                    $(KERNEL_DIR)/core/user.c \
                    $(KERNEL_DIR)/core/user_images.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
@@ -470,6 +471,7 @@ KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/core/panic.o \
                    $(BUILD_DIR)/kernel/core/exception.o \
                    $(BUILD_DIR)/kernel/core/pcb.o \
+                   $(BUILD_DIR)/kernel/core/sched.o \
                    $(BUILD_DIR)/kernel/core/user.o \
                    $(BUILD_DIR)/kernel/core/user_images.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \

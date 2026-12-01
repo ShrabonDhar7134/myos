@@ -400,7 +400,7 @@ void proc_init(void)
     k->caps = CAP_NONE;
     k->slot = 0U;
     k->aspace = (struct aspace){0U, 0U, 0U, 0U};
-    k->cpu_ctx = (struct cpu_ctx){0U};
+    k->ctx = NULL;
     k->kstack_base = (uintptr_t)kernel_stack_bottom;
     k->kstack_top = (uintptr_t)kernel_stack_top;
     write_kstack_canary(k->kstack_base);
@@ -468,7 +468,7 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
         .entry_offset = USER_CODE_OFFSET,
         .initial_user_esp = USER_STACK_TOP
     };
-    p->cpu_ctx = (struct cpu_ctx){0U};
+    p->ctx = NULL;
     p->kstack_base = (uintptr_t)&proc_kstacks[free_slot][0];
     p->kstack_top = (uintptr_t)&proc_kstacks[free_slot][KSTACK_SIZE];
     write_kstack_canary(p->kstack_base);
@@ -568,6 +568,25 @@ void proc_set_current(struct pcb *p)
 {
     pcb_validate(p);
     s_current_slot = (int32_t)p->slot;
+}
+
+const struct pcb *proc_table_raw(void)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_table_raw before proc_init");
+    }
+    return proc_table;
+}
+
+struct pcb *proc_slot(uint32_t slot)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_slot before proc_init");
+    }
+    if (slot >= MAX_PROCS) {
+        PANIC("proc_slot out of range (%u)", (unsigned int)slot);
+    }
+    return &proc_table[slot];
 }
 
 uint32_t proc_user_base(const struct pcb *p)
