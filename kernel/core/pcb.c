@@ -1,13 +1,14 @@
 /*
- * MyOS Process Control Block (PCB) & Process Table Implementation (Experiment 6)
+ * MyOS Process Control Block (PCB), Process Table & State Machine (Experiments 6 + 7)
  *
  * Implements the static 16-slot process table (ADR-016), kernel PID 0 (ADR-017),
- * index-based parent/child linkage, monotonic PID allocation, per-process 1 MiB
- * memory slot assignment, 8 KiB kernel stack canary checking, and sanitized
- * proc_info export.
+ * table-driven state machine with invariants I1..I6 and 32-entry trace ring
+ * buffer (ADR-018), monotonic PID allocation, per-process 1 MiB memory slots,
+ * 8 KiB kernel stack canary checking, and sanitized proc_info export.
  */
 
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -30,6 +31,25 @@ static uint32_t s_next_pid = 1U;
 static uint32_t s_created_count = 0U;
 static int32_t s_current_slot = 0;
 static bool s_proc_initialized = false;
+
+static struct proc_trace_entry s_trace_ring[PROC_TRACE_CAP];
+static uint32_t s_trace_next_seq = 1U;
+static uint32_t s_trace_write_idx = 0U;
+static uint32_t s_trace_total = 0U;
+
+/*
+ * Specification transition table next_state[state][event] (-1 = illegal).
+ * Indexed by [enum proc_state][enum proc_event].
+ */
+static const int32_t s_next_state[PROC_STATE_COUNT][PROC_EVENT_COUNT] = {
+    /*               ALLOC               ADMIT                DISPATCH              PREEMPT             BLOCK                WAKE                EXIT                 KILL                 REAP                 ABORT */
+    [PROC_UNUSED]  = { (int32_t)PROC_NEW, -1,                  -1,                   -1,                 -1,                  -1,                 -1,                  -1,                  -1,                  -1 },
+    [PROC_NEW]     = { -1,                (int32_t)PROC_READY, -1,                   -1,                 -1,                  -1,                 -1,                  -1,                  -1,                  (int32_t)PROC_UNUSED },
+    [PROC_READY]   = { -1,                -1,                  (int32_t)PROC_RUNNING,-1,                 -1,                  -1,                 -1,                  (int32_t)PROC_ZOMBIE,-1,                  -1 },
+    [PROC_RUNNING] = { -1,                -1,                  -1,                   (int32_t)PROC_READY,(int32_t)PROC_BLOCKED,-1,                 (int32_t)PROC_ZOMBIE,(int32_t)PROC_ZOMBIE,-1,                  -1 },
+    [PROC_BLOCKED] = { -1,                -1,                  -1,                   -1,                 -1,                  (int32_t)PROC_READY,-1,                  (int32_t)PROC_ZOMBIE,-1,                  -1 },
+    [PROC_ZOMBIE]  = { -1,                -1,                  -1,                   -1,                 -1,                  -1,                 -1,                  -1,                  (int32_t)PROC_UNUSED,-1 }
+};
 
 static void pcb_validate(const struct pcb *p)
 {
@@ -146,12 +166,228 @@ static void reparent_children_to_kernel(struct pcb *p)
     }
 }
 
+static void record_trace(uint32_t pid, uint32_t from, uint32_t to, uint32_t ev)
+{
+    struct proc_trace_entry *const ent = &s_trace_ring[s_trace_write_idx];
+    ent->seq = s_trace_next_seq;
+    ent->pid = pid;
+    ent->from = from;
+    ent->to = to;
+    ent->event = ev;
+
+    if (s_trace_next_seq < UINT32_MAX) {
+        s_trace_next_seq++;
+    }
+    s_trace_write_idx = (s_trace_write_idx + 1U) % PROC_TRACE_CAP;
+    s_trace_total++;
+}
+
+void proc_check_invariants(void)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_check_invariants before proc_init");
+    }
+    if ((s_current_slot < 0) || (s_current_slot >= (int32_t)MAX_PROCS)) {
+        PANIC("current slot out of range (%d)", (int)s_current_slot);
+    }
+
+    const struct pcb *const kernel = &proc_table[0];
+    if ((kernel->magic != PCB_MAGIC) || (kernel->pid != 0U) ||
+        (kernel->state != (uint32_t)PROC_RUNNING) ||
+        (kernel->wait_reason != (uint32_t)PROC_WAIT_NONE)) {
+        PANIC("kernel PCB (pid 0) corrupted");
+    }
+
+    uint32_t running_count = 0U;
+    const struct pcb *running_proc = NULL;
+
+    /* I5: UNUSED slots have magic == 0 and a zeroed PCB. */
+    for (uint32_t i = 0U; i < MAX_PROCS; i++) {
+        const struct pcb *const p = &proc_table[i];
+        if (p->state == (uint32_t)PROC_UNUSED) {
+            if (p->magic != 0U) {
+                PANIC("invariant I5 violated: UNUSED slot %u has magic 0x%08x",
+                      (unsigned int)i, (unsigned int)p->magic);
+            }
+            const uint8_t *const raw = (const uint8_t *)p;
+            for (size_t b = 0U; b < sizeof(*p); b++) {
+                if (raw[b] != 0U) {
+                    PANIC("invariant I5 violated: UNUSED slot %u is not zeroed",
+                          (unsigned int)i);
+                }
+            }
+            continue;
+        }
+
+        if (p->magic != PCB_MAGIC) {
+            PANIC("PCB magic corruption in slot %u (magic=0x%08x)",
+                  (unsigned int)i, (unsigned int)p->magic);
+        }
+        if ((p->slot != i) || (p->state >= PROC_STATE_COUNT)) {
+            PANIC("PCB metadata corruption in slot %u", (unsigned int)i);
+        }
+
+        if ((i > 0U) && (p->state == (uint32_t)PROC_RUNNING)) {
+            running_count++;
+            running_proc = p;
+        }
+    }
+
+    /* I4: a ZOMBIE is never current. */
+    const struct pcb *const cur = &proc_table[s_current_slot];
+    if (cur->state == (uint32_t)PROC_ZOMBIE) {
+        PANIC("invariant I4 violated: ZOMBIE process is current (pid %u)",
+              (unsigned int)cur->pid);
+    }
+
+    /* I1: at most one process with pid >= 1 is RUNNING. */
+    if (running_count > 1U) {
+        PANIC("invariant I1 violated: %u processes with pid >= 1 are RUNNING",
+              (unsigned int)running_count);
+    }
+
+    /*
+     * I2: if a pid >= 1 process is RUNNING then proc_current() is that process,
+     * otherwise proc_current() is the kernel (pid 0).
+     */
+    if (running_proc != NULL) {
+        if (s_current_slot != (int32_t)running_proc->slot) {
+            PANIC("invariant I2 violated: RUNNING pid %u is not current (cur pid %u)",
+                  (unsigned int)running_proc->pid, (unsigned int)cur->pid);
+        }
+    } else if (s_current_slot != 0) {
+        PANIC("invariant I2 violated: no pid >= 1 RUNNING, but current is pid %u",
+              (unsigned int)cur->pid);
+    }
+
+    /*
+     * I3 & I6: wait_reason / wake_tick consistency on all live slots, and valid
+     * live parent index for every live pid >= 1 process (pid 0 excluded per ADR-018).
+     */
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        const struct pcb *const p = &proc_table[i];
+        if (p->state == (uint32_t)PROC_UNUSED) {
+            continue;
+        }
+        if (p->pid == 0U) {
+            PANIC("live user slot %u has pid 0", (unsigned int)i);
+        }
+
+        if (p->state == (uint32_t)PROC_BLOCKED) {
+            if (p->wait_reason == (uint32_t)PROC_WAIT_NONE) {
+                PANIC("invariant I3 violated: BLOCKED pid %u has wait_reason NONE",
+                      (unsigned int)p->pid);
+            }
+            if ((p->wait_reason == (uint32_t)PROC_WAIT_SLEEP) && (p->wake_tick == 0U)) {
+                PANIC("invariant I3 violated: SLEEP pid %u has wake_tick 0",
+                      (unsigned int)p->pid);
+            }
+        } else if (p->wait_reason != (uint32_t)PROC_WAIT_NONE) {
+            PANIC("invariant I3 violated: non-BLOCKED pid %u has wait_reason %u",
+                  (unsigned int)p->pid, (unsigned int)p->wait_reason);
+        }
+
+        if ((p->parent < 0) || (p->parent >= (int32_t)MAX_PROCS) ||
+            (p->parent == (int32_t)i) ||
+            (proc_table[p->parent].state == (uint32_t)PROC_UNUSED) ||
+            (proc_table[p->parent].magic != PCB_MAGIC)) {
+            PANIC("invariant I6 violated: live pid %u has invalid parent slot %d",
+                  (unsigned int)p->pid, (int)p->parent);
+        }
+    }
+}
+
+int proc_apply_event(struct pcb *p, enum proc_event ev)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_apply_event before proc_init");
+    }
+    if (p == NULL) {
+        PANIC("NULL PCB pointer");
+    }
+    if ((p->slot >= MAX_PROCS) || (p != &proc_table[p->slot])) {
+        PANIC("PCB slot corruption (slot=%u)", (unsigned int)p->slot);
+    }
+    if (p->slot == 0U) {
+        PANIC("illegal event %s in state %s (pid %u)",
+              proc_event_name((uint32_t)ev),
+              proc_state_name(p->state),
+              (unsigned int)p->pid);
+    }
+
+    const uint32_t from = p->state;
+    if (from >= PROC_STATE_COUNT) {
+        PANIC("PCB invalid state (pid=%u state=%u)",
+              (unsigned int)p->pid, (unsigned int)from);
+    }
+    if (from != (uint32_t)PROC_UNUSED) {
+        pcb_validate(p);
+    }
+
+    const uint32_t ev_u = (uint32_t)ev;
+    if (ev_u >= PROC_EVENT_COUNT) {
+        PANIC("illegal event %s in state %s (pid %u)",
+              proc_event_name(ev_u),
+              proc_state_name(from),
+              (unsigned int)p->pid);
+    }
+
+    const int32_t next = s_next_state[from][ev_u];
+    if (next < 0) {
+        PANIC("illegal event %s in state %s (pid %u)",
+              proc_event_name(ev_u),
+              proc_state_name(from),
+              (unsigned int)p->pid);
+    }
+
+    const uint32_t pid = p->pid;
+    const uint32_t to = (uint32_t)next;
+
+    if (to == (uint32_t)PROC_UNUSED) {
+        if ((int32_t)p->slot == s_current_slot) {
+            s_current_slot = 0;
+        }
+        unlink_child(p);
+        reparent_children_to_kernel(p);
+        /*
+         * Wipe the PCB struct (clearing state to PROC_UNUSED and magic to 0).
+         * The 8 KiB kernel stack region is intentionally NOT zeroed here:
+         * kernel stacks are never exposed to user space, and the next ring-3
+         * trap overwrites stack frames while write_kstack_canary() re-arms the
+         * bottom word on next proc_alloc().
+         */
+        (void)kmemset(p, (struct kmem_fill){.byte = 0U, .len = sizeof(*p)});
+    } else {
+        if ((from == (uint32_t)PROC_BLOCKED) && (to != (uint32_t)PROC_BLOCKED)) {
+            p->wait_reason = (uint32_t)PROC_WAIT_NONE;
+            p->wake_tick = 0U;
+        }
+        if ((from == (uint32_t)PROC_RUNNING) && (to != (uint32_t)PROC_RUNNING)) {
+            if ((int32_t)p->slot == s_current_slot) {
+                s_current_slot = 0;
+            }
+        }
+        if (to == (uint32_t)PROC_RUNNING) {
+            s_current_slot = (int32_t)p->slot;
+        }
+        p->state = to;
+    }
+
+    record_trace(pid, from, to, ev_u);
+    proc_check_invariants();
+    return next;
+}
+
 void proc_init(void)
 {
     (void)kmemset(proc_table, (struct kmem_fill){.byte = 0U, .len = sizeof(proc_table)});
+    (void)kmemset(s_trace_ring, (struct kmem_fill){.byte = 0U, .len = sizeof(s_trace_ring)});
     s_next_pid = 1U;
     s_created_count = 0U;
     s_current_slot = 0;
+    s_trace_next_seq = 1U;
+    s_trace_write_idx = 0U;
+    s_trace_total = 0U;
     s_proc_initialized = true;
 
     struct pcb *const k = &proc_table[0];
@@ -172,6 +408,8 @@ void proc_init(void)
     k->cpu_ticks = 0U;
     k->priority = 0U;
     k->time_slice = 0U;
+    k->wake_tick = 0U;
+    k->wait_reason = (uint32_t)PROC_WAIT_NONE;
     k->wait_pid = 0;
     k->parent = PROC_NO_IDX;
     k->first_child = PROC_NO_IDX;
@@ -220,7 +458,6 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     p->magic = PCB_MAGIC;
     p->pid = pid;
     p->ppid = ppid;
-    p->state = (uint32_t)PROC_NEW;
     copy_name_padded(p->name, name);
     p->exit_status = 0;
     p->caps = CAP_NONE;
@@ -239,12 +476,15 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     p->cpu_ticks = 0U;
     p->priority = 0U;
     p->time_slice = 0U;
+    p->wake_tick = 0U;
+    p->wait_reason = (uint32_t)PROC_WAIT_NONE;
     p->wait_pid = 0;
     p->parent = PROC_NO_IDX;
     p->first_child = PROC_NO_IDX;
     p->next_sibling = PROC_NO_IDX;
 
     link_child(parent, p);
+    (void)proc_apply_event(p, PROC_EV_ALLOC);
     return p;
 }
 
@@ -255,25 +495,40 @@ void proc_free(struct pcb *p)
     if (p->slot == 0U) {
         PANIC("Cannot free kernel PCB");
     }
-    if ((int32_t)p->slot == s_current_slot) {
-        PANIC("Cannot free current PCB (pid=%u)", (unsigned int)p->pid);
-    }
-    if ((p->state != (uint32_t)PROC_ZOMBIE) && (p->state != (uint32_t)PROC_NEW)) {
-        PANIC("proc_free invalid state %u (pid=%u)",
-              (unsigned int)p->state, (unsigned int)p->pid);
+
+    const enum proc_event ev =
+        (p->state == (uint32_t)PROC_NEW) ? PROC_EV_ABORT : PROC_EV_REAP;
+
+    if ((p->state == (uint32_t)PROC_ZOMBIE) || (p->state == (uint32_t)PROC_NEW)) {
+        if ((int32_t)p->slot == s_current_slot) {
+            PANIC("Cannot free current PCB (pid=%u)", (unsigned int)p->pid);
+        }
+        proc_check_canary(p);
     }
 
-    proc_check_canary(p);
-    unlink_child(p);
-    reparent_children_to_kernel(p);
+    (void)proc_apply_event(p, ev);
+}
 
-    /*
-     * Wipe the PCB struct (clearing magic to 0). The 8 KiB kernel stack region
-     * is intentionally NOT zeroed here: kernel stacks are never exposed to user
-     * space, and the next ring-3 trap overwrites stack frames while
-     * write_kstack_canary() re-arms the bottom word on next proc_alloc().
-     */
-    (void)kmemset(p, (struct kmem_fill){.byte = 0U, .len = sizeof(*p)});
+void proc_wake_expired(void)
+{
+    if (!s_proc_initialized) {
+        return;
+    }
+
+    const uint32_t now = pit_ticks();
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const p = &proc_table[i];
+        if ((p->state == (uint32_t)PROC_UNUSED) && (p->magic == 0U)) {
+            continue;
+        }
+        pcb_validate(p);
+        if ((p->state == (uint32_t)PROC_BLOCKED) &&
+            (p->wait_reason == (uint32_t)PROC_WAIT_SLEEP)) {
+            if (ticks_after(now, p->wake_tick) || (now == p->wake_tick)) {
+                (void)proc_apply_event(p, PROC_EV_WAKE);
+            }
+        }
+    }
 }
 
 struct pcb *proc_find(uint32_t pid)
@@ -322,7 +577,38 @@ void proc_set_state(struct pcb *p, enum proc_state state)
         PANIC("Invalid process state transition to %u (pid=%u)",
               (unsigned int)state, (unsigned int)p->pid);
     }
-    p->state = (uint32_t)state;
+    if (state == PROC_READY) {
+        if (p->state == (uint32_t)PROC_NEW) {
+            (void)proc_apply_event(p, PROC_EV_ADMIT);
+            return;
+        }
+        if (p->state == (uint32_t)PROC_RUNNING) {
+            (void)proc_apply_event(p, PROC_EV_PREEMPT);
+            return;
+        }
+        if (p->state == (uint32_t)PROC_BLOCKED) {
+            (void)proc_apply_event(p, PROC_EV_WAKE);
+            return;
+        }
+    } else if (state == PROC_RUNNING) {
+        if (p->state == (uint32_t)PROC_NEW) {
+            (void)proc_apply_event(p, PROC_EV_ADMIT);
+        }
+        (void)proc_apply_event(p, PROC_EV_DISPATCH);
+        return;
+    } else if (state == PROC_ZOMBIE) {
+        if (p->state == (uint32_t)PROC_RUNNING) {
+            (void)proc_apply_event(p, PROC_EV_EXIT);
+            return;
+        }
+        (void)proc_apply_event(p, PROC_EV_KILL);
+        return;
+    } else if (state == PROC_BLOCKED) {
+        (void)proc_apply_event(p, PROC_EV_BLOCK);
+        return;
+    }
+    PANIC("illegal event UNKNOWN in state %s (pid %u)",
+          proc_state_name(p->state), (unsigned int)p->pid);
 }
 
 uint32_t proc_user_base(const struct pcb *p)
@@ -393,6 +679,35 @@ void proc_dump(void)
     }
 }
 
+uint32_t proc_trace_count(void)
+{
+    return (s_trace_total < PROC_TRACE_CAP) ? s_trace_total : PROC_TRACE_CAP;
+}
+
+void proc_trace_dump_pid(uint32_t pid)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_trace_dump_pid before proc_init");
+    }
+
+    const uint32_t count = proc_trace_count();
+    const uint32_t start = (s_trace_total <= PROC_TRACE_CAP) ? 0U : s_trace_write_idx;
+
+    for (uint32_t k = 0U; k < count; k++) {
+        const uint32_t idx = (start + k) % PROC_TRACE_CAP;
+        const struct proc_trace_entry *const e = &s_trace_ring[idx];
+        if (e->pid != pid) {
+            continue;
+        }
+        kprintf("#%u pid=%u %s -> %s (%s)\n",
+                (unsigned int)e->seq,
+                (unsigned int)e->pid,
+                proc_state_name(e->from),
+                proc_state_name(e->to),
+                proc_event_name(e->event));
+    }
+}
+
 uint32_t proc_created_count(void)
 {
     return s_created_count;
@@ -402,3 +717,14 @@ uint32_t proc_next_pid(void)
 {
     return s_next_pid;
 }
+
+#ifdef TEST_BUILD
+void proc_test_force_state(struct pcb *p, enum proc_state state)
+{
+    if (!s_proc_initialized || (p == NULL) || (p->slot >= MAX_PROCS) ||
+        (p != &proc_table[p->slot])) {
+        PANIC("proc_test_force_state invalid pcb");
+    }
+    p->state = (uint32_t)state;
+}
+#endif

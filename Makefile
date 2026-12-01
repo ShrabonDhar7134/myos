@@ -864,6 +864,7 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 .PHONY: lint
 lint:
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
+	@$(SCRIPTS_DIR)/check-state-writes.sh
 	@if find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null | grep -q .; then \
 		command -v $(CPPCHECK) >/dev/null 2>&1 || { echo "ERROR: cppcheck not found but C sources exist"; exit 1; }; \
 		command -v $(CLANG_TIDY) >/dev/null 2>&1 || { echo "ERROR: clang-tidy not found but C sources exist"; exit 1; }; \
