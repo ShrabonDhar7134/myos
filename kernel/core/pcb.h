@@ -102,7 +102,6 @@ void proc_wake_expired(void);
 struct pcb *proc_find(uint32_t pid);
 struct pcb *proc_current(void);
 void proc_set_current(struct pcb *p);
-void proc_set_state(struct pcb *p, enum proc_state state);
 uint32_t proc_user_base(const struct pcb *p);
 void proc_check_canary(const struct pcb *p);
 void proc_account_tick(void);

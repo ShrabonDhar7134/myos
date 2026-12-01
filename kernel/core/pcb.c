@@ -570,47 +570,6 @@ void proc_set_current(struct pcb *p)
     s_current_slot = (int32_t)p->slot;
 }
 
-void proc_set_state(struct pcb *p, enum proc_state state)
-{
-    pcb_validate(p);
-    if ((state == PROC_UNUSED) || ((uint32_t)state >= PROC_STATE_COUNT)) {
-        PANIC("Invalid process state transition to %u (pid=%u)",
-              (unsigned int)state, (unsigned int)p->pid);
-    }
-    if (state == PROC_READY) {
-        if (p->state == (uint32_t)PROC_NEW) {
-            (void)proc_apply_event(p, PROC_EV_ADMIT);
-            return;
-        }
-        if (p->state == (uint32_t)PROC_RUNNING) {
-            (void)proc_apply_event(p, PROC_EV_PREEMPT);
-            return;
-        }
-        if (p->state == (uint32_t)PROC_BLOCKED) {
-            (void)proc_apply_event(p, PROC_EV_WAKE);
-            return;
-        }
-    } else if (state == PROC_RUNNING) {
-        if (p->state == (uint32_t)PROC_NEW) {
-            (void)proc_apply_event(p, PROC_EV_ADMIT);
-        }
-        (void)proc_apply_event(p, PROC_EV_DISPATCH);
-        return;
-    } else if (state == PROC_ZOMBIE) {
-        if (p->state == (uint32_t)PROC_RUNNING) {
-            (void)proc_apply_event(p, PROC_EV_EXIT);
-            return;
-        }
-        (void)proc_apply_event(p, PROC_EV_KILL);
-        return;
-    } else if (state == PROC_BLOCKED) {
-        (void)proc_apply_event(p, PROC_EV_BLOCK);
-        return;
-    }
-    PANIC("illegal event UNKNOWN in state %s (pid %u)",
-          proc_state_name(p->state), (unsigned int)p->pid);
-}
-
 uint32_t proc_user_base(const struct pcb *p)
 {
     pcb_validate(p);

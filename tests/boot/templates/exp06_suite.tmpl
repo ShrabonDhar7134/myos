@@ -49,9 +49,23 @@ User program exited with status 0
 user: pid=2 ppid=0 state=RUNNING name=psdemo
 user: pid=0 ppid=0 state=RUNNING name=kernel
 User program exited with status 0
+user: state=RUNNING
+user: woke up, state=RUNNING
+User program exited with status 0
+State trace for pid 3:
+#11 pid=3 UNUSED -> NEW (ALLOC)
+#12 pid=3 NEW -> READY (ADMIT)
+#13 pid=3 READY -> RUNNING (DISPATCH)
+#14 pid=3 RUNNING -> BLOCKED (BLOCK)
+#15 pid=3 BLOCKED -> READY (WAKE)
+#16 pid=3 READY -> RUNNING (DISPATCH)
+#17 pid=3 RUNNING -> READY (PREEMPT)
+#18 pid=3 READY -> RUNNING (DISPATCH)
+#19 pid=3 RUNNING -> ZOMBIE (EXIT)
+#20 pid=3 ZOMBIE -> UNUSED (REAP)
 PID  PPID STATE    NAME
 0    0    RUNNING  kernel
-Processes created: 2 (next pid 3)
+Processes created: 3 (next pid 4)
 Self-tests: PASS
 == evil_cli ==
 USER FAULT: vector 13 (#GP General Protection) err=0x00000000 eip=@EIP_EVIL_CLI@
@@ -86,13 +100,16 @@ status=0x0
 == evil_procinfo ==
 user: procinfo hardened
 status=0x0
+== evil_sleep ==
+user: sleep validated
+status=0x0
 Kernel memory intact
 Isolation suite done
 Hello from ring 3!
-user: getpid=14
+user: getpid=16
 user: ticks advancing
 Hello from ring 3!
-user: getpid=15
+user: getpid=17
 user: ticks advancing
 slot bases: 0x00400000 0x00500000
 slot isolation OK

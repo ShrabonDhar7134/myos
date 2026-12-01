@@ -1,5 +1,4 @@
-/* MyOS Kernel Entry C Setup & Self-Tests (Experiments 4b + 5a + 5b) */
-
+/* MyOS Kernel Entry C Setup & Self-Tests (Experiments 4b + 5a + 5b + 6 + 7) */
 #include <myos/bootinfo.h>
 #include <myos/errno.h>
 #include <myos/syscall.h>
@@ -13,6 +12,7 @@
 #include "arch/x86/tss.h"
 #include "config.h"
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -347,6 +347,15 @@ void kmain(const struct myos_bootinfo *bootinfo)
 #elif defined(TEST_BUILD) && defined(TEST_KSTACK_SMASH)
     extern void trigger_kstack_smash_test(void);
     trigger_kstack_smash_test();
+#elif defined(TEST_BUILD) && defined(TEST_ILLEGAL_TRANSITION)
+    extern void trigger_illegal_transition_test(void);
+    trigger_illegal_transition_test();
+#elif defined(TEST_BUILD) && defined(TEST_BREAK_INVARIANT)
+    extern void trigger_break_invariant_test(void);
+    trigger_break_invariant_test();
+#elif defined(TEST_BUILD) && defined(TEST_REAP_RUNNING)
+    extern void trigger_reap_running_test(void);
+    trigger_reap_running_test();
 #else
 #if defined(TEST_BUILD) && defined(TEST_TRIGGER_NMI)
     __asm__ volatile("int $2");
@@ -402,6 +411,18 @@ static void zero_and_verify_user_sandbox(void)
     }
 }
 
+#ifdef TEST_STATE_TRACE
+static bool name_equals(const char *a, const char *b)
+{
+    const size_t la = kstrlen(a);
+    const size_t lb = kstrlen(b);
+    if (la != lb) {
+        return false;
+    }
+    return kmemcmp((struct kmem_pair){.a = a, .b = b, .len = la}) == 0;
+}
+#endif
+
 void run_user_isolation_suite(void)
 {
     size_t count = 0U;
@@ -414,6 +435,14 @@ void run_user_isolation_suite(void)
         kprintf("== %s ==\n", images[i].name);
         const int st = user_run(&images[i]);
         kprintf("status=0x%x\n", (unsigned int)st);
+#ifdef TEST_STATE_TRACE
+        if (name_equals(images[i].name, "evil_cli") ||
+            name_equals(images[i].name, "evil_loop")) {
+            const uint32_t last_pid = proc_next_pid() - 1U;
+            kprintf("State trace for pid %u:\n", (unsigned int)last_pid);
+            proc_trace_dump_pid(last_pid);
+        }
+#endif
     }
 
     zero_and_verify_user_sandbox();
@@ -526,6 +555,41 @@ void trigger_kstack_smash_test(void)
     KASSERT(victim != NULL);
     *(volatile uint32_t *)victim->kstack_base = 0xDEADBEEFU;
     proc_free(victim);
+    hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_ILLEGAL_TRANSITION)
+void trigger_illegal_transition_test(void)
+{
+    struct pcb *const p = proc_alloc("illegal", 0U);
+    KASSERT(p != NULL);
+    (void)proc_apply_event(p, PROC_EV_WAKE);
+    hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_BREAK_INVARIANT)
+void trigger_break_invariant_test(void)
+{
+    struct pcb *const p1 = proc_alloc("inv1", 0U);
+    struct pcb *const p2 = proc_alloc("inv2", 0U);
+    KASSERT((p1 != NULL) && (p2 != NULL));
+    proc_test_force_state(p1, PROC_RUNNING);
+    proc_test_force_state(p2, PROC_RUNNING);
+    proc_check_invariants();
+    hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_REAP_RUNNING)
+void trigger_reap_running_test(void)
+{
+    struct pcb *const p = proc_alloc("runreap", 0U);
+    KASSERT(p != NULL);
+    (void)proc_apply_event(p, PROC_EV_ADMIT);
+    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    proc_free(p);
     hal_halt();
 }
 #endif
