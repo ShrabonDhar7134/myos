@@ -1,15 +1,17 @@
 /* MyOS Kernel Entry C Setup & Self-Tests (Experiments 4b + 5a + 5b) */
 
 #include <myos/bootinfo.h>
-#include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
+#include <myos/errno.h>
 #include <myos/syscall.h>
-#include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "arch/hal.h"
 #include "arch/x86/gdt.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/syscall_call.h"
 #include "arch/x86/tss.h"
+#include "config.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -34,13 +36,11 @@
 
 static struct myos_bootinfo k_bootinfo;
 
-/* Probes used to prove .bss zeroing (with TEST_POISON_RAM) and .data preservation.
- * Marked volatile so GCC -O2 cannot constant-fold or elide the arrays/checks. */
+/* Volatile probes prove .bss zeroing and .data preservation across boot. */
 static volatile uint8_t s_bss_probe[TEST_BSS_BYTES];
 static volatile uint32_t s_data_probe = TEST_DATA_MAGIC;
 
-_Static_assert(sizeof(struct myos_bootinfo) == 1552,
-               "myos_bootinfo size mismatch");
+_Static_assert(sizeof(struct myos_bootinfo) == 1552, "myos_bootinfo size mismatch");
 
 static const char *e820_type_name(uint32_t type)
 {
@@ -90,6 +90,18 @@ static uint64_t compute_usable_ram_above_1m_kib(const struct myos_bootinfo *bi)
     return total_bytes >> KIB_SHIFT;
 }
 
+static void wait_for_timer_ticks(uint32_t target)
+{
+    for (uint32_t iter = 0U; iter < TIMER_WAIT_MAX_ITERS; iter++) {
+        if (pit_ticks() >= target) {
+            return;
+        }
+        hal_wait_for_interrupt();
+    }
+    PANIC("timer not ticking");
+}
+
+#if CONFIG_BOOT_SELFTESTS
 static void run_kernel_selftests(void)
 {
     uint32_t sum_out = 0U;
@@ -111,41 +123,21 @@ static void run_kernel_selftests(void)
     KASSERT(kmemcmp((struct kmem_pair){.a = buf, .b = src, .len = sizeof(src)}) == 0);
 }
 
-static void wait_for_timer_ticks(uint32_t target)
-{
-    for (uint32_t iter = 0U; iter < TIMER_WAIT_MAX_ITERS; iter++) {
-        if (pit_ticks() >= target) {
-            return;
-        }
-        hal_wait_for_interrupt();
-    }
-    PANIC("timer not ticking");
-}
-
 static const char *errno_label(int32_t rc)
 {
     if (rc >= 0) {
         return "OK";
     }
     switch (-rc) {
-    case EPERM:  /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-EPERM";
-    case ENOENT: /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-ENOENT";
-    case EIO:    /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-EIO";
-    case EBADF:  /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-EBADF";
-    case ENOMEM: /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-ENOMEM";
-    case EFAULT: /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-EFAULT";
-    case EINVAL: /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-EINVAL";
-    case ENOSYS: /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        return "-ENOSYS";
-    default:
-        return "-UNKNOWN";
+    case EPERM:  return "-EPERM";
+    case ENOENT: return "-ENOENT";
+    case EIO:    return "-EIO";
+    case EBADF:  return "-EBADF";
+    case ENOMEM: return "-ENOMEM";
+    case EFAULT: return "-EFAULT";
+    case EINVAL: return "-EINVAL";
+    case ENOSYS: return "-ENOSYS";
+    default:     return "-UNKNOWN";
     }
 }
 
@@ -197,21 +189,28 @@ static void run_syscall_demo_and_validation(void)
     fill_uaccess_pattern(MAX_WRITE_LEN);
 
     const struct syscall_test_case cases[] = {
-        {"unknown syscall 99", SYS_UNKNOWN_TEST_NUM, 0U, 0U, 0U, -ENOSYS}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"syscall 0", SYS_INVALID, 0U, 0U, 0U, -ENOSYS}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write bad fd 7", SYS_WRITE, SYS_BAD_FD, UACCESS_LOW, 4U, -EBADF}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write buf NULL", SYS_WRITE, 1U, 0U, 4U, -EFAULT}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write buf below window", SYS_WRITE, 1U, (uint32_t)HIGH_MEM_BASE, 4U, -EFAULT}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write buf above window", SYS_WRITE, 1U, UACCESS_HIGH + 0x10U, 4U, -EFAULT}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write buf+len wrap", SYS_WRITE, 1U, SYS_WRAP_ADDR, SYS_WRAP_LEN, -EFAULT}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {"sys_write len 4097", SYS_WRITE, 1U, UACCESS_LOW, SYS_LEN_TOO_LONG, -EINVAL}, /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        {"unknown syscall 99", SYS_UNKNOWN_TEST_NUM, 0U, 0U, 0U, -ENOSYS},
+        {"syscall 0", SYS_INVALID, 0U, 0U, 0U, -ENOSYS},
+        {"sys_write bad fd 7", SYS_WRITE, SYS_BAD_FD, UACCESS_LOW, 4U, -EBADF},
+        {"sys_write buf NULL", SYS_WRITE, 1U, 0U, 4U, -EFAULT},
+        {"sys_write buf below window", SYS_WRITE, 1U, (uint32_t)HIGH_MEM_BASE, 4U, -EFAULT},
+        {"sys_write buf above window", SYS_WRITE, 1U, UACCESS_HIGH + 0x10U, 4U, -EFAULT},
+        {"sys_write buf+len wrap", SYS_WRITE, 1U, SYS_WRAP_ADDR, SYS_WRAP_LEN, -EFAULT},
+        {"sys_write len 4097", SYS_WRITE, 1U, UACCESS_LOW, SYS_LEN_TOO_LONG, -EINVAL},
         {"sys_write len 0", SYS_WRITE, 1U, UACCESS_LOW, 0U, 0},
         {"sys_write len 4096", SYS_WRITE, 1U, UACCESS_LOW, MAX_WRITE_LEN, (int32_t)MAX_WRITE_LEN}
     };
 
     const size_t ncases = sizeof(cases) / sizeof(cases[0]);
     for (size_t i = 0U; i < ncases; i++) {
+        const bool quiet = (cases[i].num == SYS_WRITE) && (cases[i].arg2 == MAX_WRITE_LEN);
+        if (quiet) {
+            console_set_quiet(true);
+        }
         const int32_t rc = syscall3(cases[i].num, cases[i].arg0, cases[i].arg1, cases[i].arg2);
+        if (quiet) {
+            console_set_quiet(false);
+        }
         if (rc != cases[i].expected) {
             PANIC("syscall validation failed: %s", cases[i].label);
         }
@@ -224,6 +223,7 @@ static void run_syscall_demo_and_validation(void)
 
     kprintf("Syscall validation: PASS\n");
 }
+#endif /* CONFIG_BOOT_SELFTESTS */
 
 void kmain(const struct myos_bootinfo *bootinfo);
 void kearly_entry(const struct myos_bootinfo *raw_bootinfo);
@@ -279,7 +279,9 @@ void kmain(const struct myos_bootinfo *bootinfo)
     gdt_init();
     kprintf("GDT loaded (CS=0x08 DS=0x10)\n");
 
+#if CONFIG_BOOT_SELFTESTS
     run_kernel_selftests();
+#endif
 
     const uint32_t gates = idt_init();
     kprintf("IDT loaded (%u gates)\n", (unsigned int)gates);
@@ -298,7 +300,9 @@ void kmain(const struct myos_bootinfo *bootinfo)
     wait_for_timer_ticks(TIMER_TEST_TARGET_TICKS);
     kprintf("Timer OK (10 ticks)\n");
 
+#if CONFIG_BOOT_SELFTESTS
     run_syscall_demo_and_validation();
+#endif
 
     tss_init();
     kprintf("TSS loaded (selector 0x28)\n");
@@ -308,7 +312,9 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("User program exited with status %d\n", hello_status);
     KASSERT(hello_status == 0);
 
+#if CONFIG_BOOT_SELFTESTS
     kprintf("Self-tests: PASS\n");
+#endif
 
 #if defined(TEST_BUILD) && defined(TEST_USER_SUITE)
     extern void run_user_isolation_suite(void);
@@ -322,6 +328,9 @@ void kmain(const struct myos_bootinfo *bootinfo)
     extern void trigger_gp_test(void);
     trigger_gp_test();
 #else
+#if defined(TEST_BUILD) && defined(TEST_TRIGGER_NMI)
+    __asm__ volatile("int $2");
+#endif
     kprintf("Kernel halted.\n");
 
 #ifdef TEST_BUILD

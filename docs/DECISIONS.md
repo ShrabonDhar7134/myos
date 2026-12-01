@@ -520,3 +520,57 @@ Use x86 32-bit segmentation in the kernel GDT to isolate user code, data, and st
 - `kernel/arch/x86/gdt.c`
 - `kernel/core/user.c`
 - Intel SDM Vol. 3A, Chapter 3 (Protected-Mode Memory Management)
+
+---
+
+## ADR-014: Disable `misc-include-cleaner` Project-Wide in `.clang-tidy`
+
+## Status
+Accepted
+
+## Context
+Experiment 5b accumulated 57 inline `NOLINT(misc-include-cleaner)` comments because `clang-tidy`'s `misc-include-cleaner` check expects hosted standard headers (`<errno.h>`, `<string.h>`) rather than MyOS's freestanding headers (`<myos/errno.h>`, `kcompiler.h`) and flags transitive/project header usage as include-hygiene warnings rather than defects.
+
+## Decision
+- Disable `misc-include-cleaner` project-wide (`-misc-include-cleaner`) in `.clang-tidy` alongside `-bugprone-easily-swappable-parameters` (ADR-012).
+- Remove all inline `NOLINT(misc-include-cleaner)` comments that existed solely for this check.
+- Retain strict `NOLINT` discipline: any remaining `NOLINT` must be single-line, check-specific, strictly for real hardware access or freestanding limitations, and justified in `docs/LINT-SUPPRESSIONS.md`.
+
+## Consequences
+### Positive
+- Eliminates 57 noisy freestanding false positives while keeping all `bugprone-*`, `clang-analyzer-*`, `cert-*`, and other `misc-*` checks as errors.
+- Keeps source files clean and readable.
+
+### Negative
+- Unused `#include` directives are no longer flagged automatically by `clang-tidy`.
+- Mitigated by code review and `-Wall -Wextra -Werror`.
+
+## References
+- `.clang-tidy`
+- `docs/LINT-SUPPRESSIONS.md`
+
+---
+
+## ADR-015: Retain Boot Self-Tests in Production Kernel During Development (Gated for Phase B Hardening)
+
+## Status
+Accepted
+
+## Context
+The kernel runs boot-time self-tests (`run_kernel_selftests()`, `run_syscall_demo_and_validation()`) during `kmain()` to continuously verify `.bss` zeroing, `.data` integrity, safe arithmetic, `int $0x80` syscall validation, and ring-3 execution on every boot.
+
+## Decision
+- Keep boot self-tests active in the production kernel during Phase A lab development (`CONFIG_BOOT_SELFTESTS = 1`).
+- Gate them behind a `CONFIG_BOOT_SELFTESTS` switch (`kernel/include/config.h`) so Phase B hardening builds can disable them cleanly (`-DCONFIG_BOOT_SELFTESTS=0`) without removing test code or shifting fault/panic locations.
+
+## Consequences
+### Positive
+- Every production boot exercises core kernel invariants automatically during development.
+- Hardening builds have a single clean compile-time switch to strip self-tests.
+
+### Negative
+- Slightly larger production kernel binary and boot time during development.
+
+## References
+- `kernel/include/config.h`
+- `kernel/core/main.c`

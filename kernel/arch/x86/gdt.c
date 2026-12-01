@@ -21,7 +21,7 @@ _Static_assert(USER_CS == (GDT_USER_CS_BASE | 3U), "USER_CS must be GDT[3] | RPL
 _Static_assert(USER_DS == (GDT_USER_DS_BASE | 3U), "USER_DS must be GDT[4] | RPL 3");
 _Static_assert(TSS_SELECTOR == GDT_TSS_SEL, "TSS_SELECTOR must match GDT_TSS_SEL");
 
-static struct gdt_entry s_gdt[GDT_ENTRY_COUNT];
+static struct gdt_entry s_gdt[GDT_ENTRIES];
 static struct gdt_ptr s_gdtr;
 
 void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc)
@@ -37,6 +37,33 @@ void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc)
     out->base_high = (uint8_t)((desc->base >> 24U) & 0xFFU);
 }
 
+void gdt_build_table(struct gdt_desc out[GDT_ENTRIES], uint32_t tss_base)
+{
+    if (out == NULL) {
+        return;
+    }
+    out[GDT_INDEX_NULL] = (struct gdt_desc){0U, 0U, 0U, 0U};
+    out[GDT_INDEX_KERNEL_CS] = (struct gdt_desc){
+        0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_CODE, GDT_FLAGS_32_4K
+    };
+    out[GDT_INDEX_KERNEL_DS] = (struct gdt_desc){
+        0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_DATA, GDT_FLAGS_32_4K
+    };
+    out[GDT_INDEX_USER_CS] = (struct gdt_desc){
+        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_CODE, GDT_FLAGS_32_BYTE
+    };
+    out[GDT_INDEX_USER_DS] = (struct gdt_desc){
+        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_DATA, GDT_FLAGS_32_BYTE
+    };
+    if (tss_base != 0U) {
+        out[GDT_INDEX_TSS] = (struct gdt_desc){
+            tss_base, GDT_TSS_LIMIT, GDT_ACCESS_TSS, GDT_FLAGS_TSS
+        };
+    } else {
+        out[GDT_INDEX_TSS] = (struct gdt_desc){0U, 0U, 0U, 0U};
+    }
+}
+
 void gdt_set_tss(uint32_t base, uint32_t limit)
 {
     const struct gdt_desc tss_desc = {
@@ -50,22 +77,12 @@ void gdt_set_tss(uint32_t base, uint32_t limit)
 
 void gdt_init(void)
 {
-    const struct gdt_desc null_desc = {0U, 0U, 0U, 0U};
-    const struct gdt_desc kcode_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_CODE, GDT_FLAGS_32_4K};
-    const struct gdt_desc kdata_desc = {0U, GDT_FLAT_LIMIT, GDT_ACCESS_KERNEL_DATA, GDT_FLAGS_32_4K};
-    const struct gdt_desc ucode_desc = {
-        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_CODE, GDT_FLAGS_32_BYTE
-    };
-    const struct gdt_desc udata_desc = {
-        USER_BASE, USER_SEG_LIMIT, GDT_ACCESS_USER_DATA, GDT_FLAGS_32_BYTE
-    };
+    struct gdt_desc descs[GDT_ENTRIES];
 
-    gdt_encode_entry(&s_gdt[GDT_INDEX_NULL], &null_desc);
-    gdt_encode_entry(&s_gdt[GDT_INDEX_KERNEL_CS], &kcode_desc);
-    gdt_encode_entry(&s_gdt[GDT_INDEX_KERNEL_DS], &kdata_desc);
-    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_CS], &ucode_desc);
-    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_DS], &udata_desc);
-    gdt_encode_entry(&s_gdt[GDT_INDEX_TSS], &null_desc);
+    gdt_build_table(descs, 0U);
+    for (uint32_t i = 0U; i < GDT_ENTRIES; i++) {
+        gdt_encode_entry(&s_gdt[i], &descs[i]);
+    }
 
     s_gdtr.limit = (uint16_t)(sizeof(s_gdt) - 1U);
     s_gdtr.base = (uint32_t)(uintptr_t)&s_gdt[0];

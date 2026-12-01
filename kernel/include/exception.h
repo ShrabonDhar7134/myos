@@ -7,6 +7,6 @@
 
 #include "arch/x86/trapframe.h"
 
-__attribute__((noreturn)) void exception_handler(const struct trapframe *tf);
+void exception_handler(const struct trapframe *tf);
 
 #endif /* MYOS_EXCEPTION_H */

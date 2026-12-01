@@ -14,7 +14,7 @@
 #include "pit.h"
 #include "uaccess.h"
 #include "user.h"
-#include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
+#include <myos/errno.h>
 #include <myos/syscall.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
@@ -68,13 +68,13 @@ static int32_t sys_write_handler(const struct syscall_ctx *ctx,
 
     /* Both stdout (1) and stderr (2) route to the same VGA + COM1 console for now. */
     if ((fd != FD_STDOUT) && (fd != FD_STDERR)) {
-        return -EBADF; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EBADF;
     }
     if (len > MAX_WRITE_LEN) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     if (uaccess_translate(&space, buf, len, &linear) != 0) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if (len == 0U) {
         return 0;
@@ -118,7 +118,7 @@ static int32_t sys_exit_handler(const struct syscall_ctx *ctx,
                                 const struct syscall_args *args)
 {
     if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
-        return -EPERM; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EPERM;
     }
     user_exit(user_status_encode_exit((int)args->arg[0]));
 }
@@ -134,7 +134,7 @@ static const struct syscall_entry s_syscall_table[SYS_MAX] = {
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)
 {
     if ((num == SYS_INVALID) || (num >= SYS_MAX) || (s_syscall_table[num].handler == NULL)) {
-        return -ENOSYS; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -ENOSYS;
     }
     if (name_out != NULL) {
         *name_out = s_syscall_table[num].name;
@@ -150,7 +150,7 @@ void syscall_dispatch(struct trapframe *tf)
     const uint32_t num = tf->eax;
 
     if ((num == SYS_INVALID) || (num >= SYS_MAX) || (s_syscall_table[num].handler == NULL)) {
-        tf->eax = (uint32_t)(int32_t)(-ENOSYS); /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        tf->eax = (uint32_t)(int32_t)(-ENOSYS);
         return;
     }
 

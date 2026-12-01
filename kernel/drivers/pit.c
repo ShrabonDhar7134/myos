@@ -36,7 +36,7 @@ static void pit_irq_handler(const struct trapframe *tf)
      * Send EOI BEFORE user_exit() because user_exit() never returns to
      * irq_dispatch() (leaving IRQ0 masked/in-service would freeze the timer).
      */
-    if (user_is_running() && ((tf->cs & 3U) == 3U) && (next > user_deadline())) {
+    if (user_is_running() && ((tf->cs & 3U) == 3U) && ticks_after(next, user_deadline())) {
         pic_send_eoi((uint8_t)PIT_IRQ);
         kprintf("USER KILLED: CPU time limit exceeded\n");
         user_exit(USER_STATUS_WATCHDOG);

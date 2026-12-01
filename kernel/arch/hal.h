@@ -6,6 +6,7 @@
 #ifndef MYOS_ARCH_HAL_H
 #define MYOS_ARCH_HAL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define KTEST_EXIT_PASS 0x10U
@@ -29,6 +30,8 @@ void hal_vga_clear(void);
 void hal_vga_set_color(uint8_t fg, uint8_t bg);
 void hal_vga_putc(char c);
 void hal_vga_puts(const char *s);
+
+void console_set_quiet(bool quiet);
 
 #ifdef TEST_BUILD
 void ktest_exit(uint8_t code);

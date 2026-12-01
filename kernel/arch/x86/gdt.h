@@ -12,7 +12,8 @@
 #include <stdint.h>
 #endif
 
-#define GDT_ENTRY_COUNT        6U
+#define GDT_ENTRIES            6U
+#define GDT_ENTRY_COUNT        GDT_ENTRIES
 
 #define GDT_KERNEL_CS          0x08U
 #define GDT_KERNEL_DS          0x10U
@@ -37,6 +38,7 @@
 #define GDT_FLAGS_32_4K        0xC0U  /* G=1 (4 KiB), D/B=1 (32-bit), L=0, AVL=0 */
 #define GDT_FLAGS_32_BYTE      0x40U  /* G=0 (byte),  D/B=1 (32-bit), L=0, AVL=0 */
 #define GDT_FLAGS_TSS          0x00U  /* G=0 (byte),  0, 0, AVL=0 */
+#define GDT_TSS_LIMIT          0x67U  /* sizeof(struct tss) - 1 = 103 */
 
 #ifndef __ASSEMBLER__
 
@@ -65,6 +67,7 @@ struct gdt_desc {
 };
 
 void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc);
+void gdt_build_table(struct gdt_desc out[GDT_ENTRIES], uint32_t tss_base);
 void gdt_set_tss(uint32_t base, uint32_t limit);
 void gdt_flush(const struct gdt_ptr *gdtr);
 void gdt_init(void);

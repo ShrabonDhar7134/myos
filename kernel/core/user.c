@@ -11,7 +11,7 @@
 #include "ksafe.h"
 #include "kstring.h"
 #include "pit.h"
-#include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
+#include <myos/errno.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -34,13 +34,13 @@ uint32_t user_deadline(void)
 int user_run(const struct user_image *img)
 {
     if ((img == NULL) || (img->data == NULL)) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     if ((img->size == 0U) || (img->size > USER_MAX_IMAGE)) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     if (img->entry_offset >= img->size) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
 
     /*
@@ -56,7 +56,7 @@ int user_run(const struct user_image *img)
     if (kmemcpy_checked((void *)(uintptr_t)(USER_BASE + USER_CODE_OFFSET),
                         USER_SIZE - USER_CODE_OFFSET,
                         img->data, img->size) != KSAFE_OK) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
 
     /*

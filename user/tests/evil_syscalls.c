@@ -3,7 +3,7 @@
  */
 
 #include "myos.h"
-#include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
+#include <myos/errno.h>
 #include <myos/syscall.h>
 #include <myos/usermode.h>
 #include <stddef.h>
@@ -28,14 +28,14 @@ int main(void)
     const uint32_t valid_ptr = (uint32_t)(uintptr_t)sample;
 
     const struct bad_syscall_case cases[] = {
-        {SYS_WRITE, BAD_FD, valid_ptr, 4U, -EBADF},         /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_WRITE, 1U, 0U, 4U, -EFAULT},                   /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_WRITE, 1U, USER_SIZE, 4U, -EFAULT},            /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_WRITE, 1U, WRAP_ADDR, WRAP_LEN, -EFAULT},      /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_WRITE, 1U, valid_ptr, LEN_TOO_LONG, -EINVAL},  /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_INVALID, 0U, 0U, 0U, -ENOSYS},                 /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {SYS_MAX, 0U, 0U, 0U, -ENOSYS},                     /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
-        {0xFFFFFFFFU, 0U, 0U, 0U, -ENOSYS}                  /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        {SYS_WRITE, BAD_FD, valid_ptr, 4U, -EBADF},
+        {SYS_WRITE, 1U, 0U, 4U, -EFAULT},
+        {SYS_WRITE, 1U, USER_SIZE, 4U, -EFAULT},
+        {SYS_WRITE, 1U, WRAP_ADDR, WRAP_LEN, -EFAULT},
+        {SYS_WRITE, 1U, valid_ptr, LEN_TOO_LONG, -EINVAL},
+        {SYS_INVALID, 0U, 0U, 0U, -ENOSYS},
+        {SYS_MAX, 0U, 0U, 0U, -ENOSYS},
+        {0xFFFFFFFFU, 0U, 0U, 0U, -ENOSYS}
     };
 
     const size_t ncases = sizeof(cases) / sizeof(cases[0]);

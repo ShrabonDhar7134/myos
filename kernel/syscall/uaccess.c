@@ -1,5 +1,5 @@
 /*
- * MyOS User Memory Access Validation, Translation & Safe Copy Implementation
+ * MyOS User Memory Access Validation, Translation & Copy Implementation
  *
  * All pointer arguments arriving via int 0x80 MUST be validated through
  * uaccess_translate() / uaccess_range_ok() and copied via copy_from_user() or
@@ -9,7 +9,7 @@
 
 #include "uaccess.h"
 #include "ksafe.h"
-#include <myos/errno.h> /* NOLINT(misc-include-cleaner) -- freestanding <myos/errno.h> provides errno macros instead of hosted <errno.h> */
+#include <myos/errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,16 +47,16 @@ int uaccess_translate(const struct uspace *space, uintptr_t addr, size_t len,
     uintptr_t lin_end = 0U;
 
     if ((space == NULL) || (linear == NULL)) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if (!uaccess_range_ok(addr, len, space->low, space->high)) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if (ksafe_add_uptr(space->base, (size_t)addr, &lin)) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if ((len > 0U) && ksafe_add_uptr(lin, len, &lin_end)) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
 
     *linear = lin;
@@ -69,10 +69,10 @@ int32_t copy_from_user(const struct uspace *space, void *dst, size_t dst_size,
     uintptr_t linear = 0U;
 
     if ((dst == NULL) || (n > dst_size)) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     if (uaccess_translate(space, user_src, n, &linear) != 0) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if (n == 0U) {
         return 0;
@@ -80,7 +80,7 @@ int32_t copy_from_user(const struct uspace *space, void *dst, size_t dst_size,
 
     const void *src_ptr = (const void *)linear;
     if (kmemcpy_checked(dst, dst_size, src_ptr, n) != KSAFE_OK) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     return 0;
 }
@@ -91,10 +91,10 @@ int32_t copy_to_user(const struct uspace *space, uintptr_t user_dst,
     uintptr_t linear = 0U;
 
     if (src == NULL) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     if (uaccess_translate(space, user_dst, n, &linear) != 0) {
-        return -EFAULT; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EFAULT;
     }
     if (n == 0U) {
         return 0;
@@ -102,7 +102,7 @@ int32_t copy_to_user(const struct uspace *space, uintptr_t user_dst,
 
     void *dst_ptr = (void *)linear;
     if (kmemcpy_checked(dst_ptr, n, src, n) != KSAFE_OK) {
-        return -EINVAL; /* NOLINT(misc-include-cleaner) -- provided by <myos/errno.h> */
+        return -EINVAL;
     }
     return 0;
 }
