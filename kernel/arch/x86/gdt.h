@@ -69,6 +69,7 @@ struct gdt_desc {
 void gdt_encode_entry(struct gdt_entry *out, const struct gdt_desc *desc);
 void gdt_build_table(struct gdt_desc out[GDT_ENTRIES], uint32_t tss_base);
 void gdt_set_tss(uint32_t base, uint32_t limit);
+void gdt_set_user_base(uint32_t base);
 void gdt_flush(const struct gdt_ptr *gdtr);
 void gdt_init(void);
 

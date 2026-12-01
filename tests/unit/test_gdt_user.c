@@ -16,6 +16,16 @@ void gdt_flush(const struct gdt_ptr *gdtr)
     (void)gdtr;
 }
 
+uint32_t hal_irq_save(void)
+{
+    return 0U;
+}
+
+void hal_irq_restore(uint32_t flags)
+{
+    (void)flags;
+}
+
 int main(void)
 {
     struct gdt_desc table[GDT_ENTRIES];

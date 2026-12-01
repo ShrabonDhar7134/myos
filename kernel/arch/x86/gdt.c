@@ -13,6 +13,7 @@
  */
 
 #include "arch/x86/gdt.h"
+#include "arch/hal.h"
 #include <myos/usermode.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -73,6 +74,26 @@ void gdt_set_tss(uint32_t base, uint32_t limit)
         .flags = (uint8_t)GDT_FLAGS_TSS
     };
     gdt_encode_entry(&s_gdt[GDT_INDEX_TSS], &tss_desc);
+}
+
+/*
+ * Rewrite GDT entries 3 (USER_CS) and 4 (USER_DS) to the per-process slot
+ * physical base with interrupts disabled. A GDT descriptor change takes effect
+ * on the next segment register load (DS/ES/FS/GS load and iret CS/SS load in
+ * usermode_enter_asm right before entering ring 3).
+ */
+void gdt_set_user_base(uint32_t base)
+{
+    const uint32_t flags = hal_irq_save();
+    const struct gdt_desc ucode_desc = {
+        base, USER_SEG_LIMIT, GDT_ACCESS_USER_CODE, GDT_FLAGS_32_BYTE
+    };
+    const struct gdt_desc udata_desc = {
+        base, USER_SEG_LIMIT, GDT_ACCESS_USER_DATA, GDT_FLAGS_32_BYTE
+    };
+    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_CS], &ucode_desc);
+    gdt_encode_entry(&s_gdt[GDT_INDEX_USER_DS], &udata_desc);
+    hal_irq_restore(flags);
 }
 
 void gdt_init(void)

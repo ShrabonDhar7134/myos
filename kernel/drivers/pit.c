@@ -13,6 +13,7 @@
 #include "arch/hal.h"
 #include "arch/x86/irq.h"
 #include "arch/x86/trapframe.h"
+#include "core/pcb.h"
 #include "kprintf.h"
 #include "pic.h"
 #include "user.h"
@@ -30,6 +31,8 @@ static void pit_irq_handler(const struct trapframe *tf)
 {
     const uint32_t next = g_ticks + 1U;
     g_ticks = next;
+
+    proc_account_tick();
 
     /*
      * Preemptively terminate runaway ring-3 programs (watchdog):
