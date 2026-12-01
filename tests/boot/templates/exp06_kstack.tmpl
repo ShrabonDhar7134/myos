@@ -48,11 +48,25 @@ User program exited with status 0
 user: pid=2 ppid=0 state=RUNNING name=psdemo
 user: pid=0 ppid=0 state=RUNNING name=kernel
 User program exited with status 0
+user: state=RUNNING
+user: woke up, state=RUNNING
+User program exited with status 0
+State trace for pid 3:
+#11 pid=3 UNUSED -> NEW (ALLOC)
+#12 pid=3 NEW -> READY (ADMIT)
+#13 pid=3 READY -> RUNNING (DISPATCH)
+#14 pid=3 RUNNING -> BLOCKED (BLOCK)
+#15 pid=3 BLOCKED -> READY (WAKE)
+#16 pid=3 READY -> RUNNING (DISPATCH)
+#17 pid=3 RUNNING -> READY (PREEMPT)
+#18 pid=3 READY -> RUNNING (DISPATCH)
+#19 pid=3 RUNNING -> ZOMBIE (EXIT)
+#20 pid=3 ZOMBIE -> UNUSED (REAP)
 PID  PPID STATE    NAME
 0    0    RUNNING  kernel
-Processes created: 2 (next pid 3)
+Processes created: 3 (next pid 4)
 Self-tests: PASS
 *** KERNEL PANIC ***
-kernel stack overflow detected (pid 3)
+kernel stack overflow detected (pid 4)
 Location: kernel/core/pcb.c:@KSTACK_PANIC_LINE@
 System halted.

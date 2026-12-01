@@ -54,11 +54,15 @@
   - **Per-process slot isolation & zeroing**: Slots `1..15` occupy disjoint 1 MiB windows (`0x00400000 + (k - 1) * 0x100000`), and `user_run()` zeroes only the target slot before loading an image.
   - **Sanitized `sys_procinfo` ABI & bounds validation**: Validates `buf_len == sizeof(struct proc_info)` (`40`) and `uaccess_translate()` before PID lookup, zero-initializes `struct proc_info` (`reserved0 == 0` and zero-padded `name`), and never modifies the user buffer on error.
   - **Wrap-safe watchdog (`ticks_after`) & NMI containment**: Modular tick comparisons survive 32-bit wraparound; hardware NMI (vector 2) returns via `iret` without killing ring-3 programs.
-- **Remaining gaps & mitigations pending (Experiments 7+, 13+, Hardening)**:
+- **Mitigations implemented in Experiment 7**:
+  - **Table-driven state machine & single-writer enforcement (`ADR-018`)**: Only the 12 legal `(state, event)` entries in `s_next_state[6][10]` can transition; `proc_set_state()` is deleted and `scripts/check-state-writes.sh` fails `make lint` if any source outside `kernel/core/pcb.c` writes `->state` or `.state`. Illegal events or violations of invariants `I1..I6` immediately halt the kernel (`PANIC`).
+  - **Bounded `sys_sleep` & ring-0 `-EPERM` checks**: `sys_sleep()` validates `ticks <= MAX_SLEEP_TICKS` (`1000`, `-EINVAL` above), treats `0` as `sys_yield()`, and both `sys_sleep` and `sys_yield` return `-EPERM` when invoked from ring 0 (`from_user == false`) so kernel PID `0` cannot block.
+  - **CPU-time watchdog (`ADR-019`)**: `cpu_ticks` increments only when `cur->pid != 0 && cur->state == PROC_RUNNING`, preventing sleeping processes from being killed while infinite CPU loops (`evil_loop`) still terminate at `51` CPU ticks (`0x200`).
+- **Remaining gaps & mitigations pending (Experiments 8+, 13+, Hardening)**:
   - **Information disclosure in `sys_procinfo` (Phase B capabilities)**: Currently any ring-3 process may query any live PID (`0..N`) for its `ppid`, `state`, `cpu_ticks`, `created_tick`, and `name`. Must be gated by per-process capabilities (`caps` field) / ownership checks in Phase B.
   - **Single contiguous region / no paging (Exp 13)**: Segmentation provides one flat 1 MiB region per slot without per-page `R/W/X` protection (`W^X` missing, code and data share the same segment, no read-only `.rodata`, and no unmapped guard page between user data and stack).
   - **Canary cannot catch large stack skips; `#DF` runs on current stack (Exp 13 / Hardening)**: Only paging guard pages and a separate `#DF` TSS task gate stop overflows that skip past `kstack_base` before a tick.
-  - **Single active user process at a time (Exp 9)**: Cooperative/preemptive context switching and multi-process concurrency arrive in Experiment 9; paging in Experiment 13.
+  - **Single active user process at a time / sleep-hold DoS (Exp 9)**: While `sys_sleep` is bounded to `MAX_SLEEP_TICKS = 1000`, no other user process runs until Experiment 9 adds cooperative/preemptive scheduling (`switch_to`); paging arrives in Experiment 13.
   - **Fault-safe copy recovery (Exp 13)**, **Capability-based syscalls (Exp 10+)**, and **Compiler stack protector / KASLR (Phase B)**.
 
 ### Malicious Disk Image

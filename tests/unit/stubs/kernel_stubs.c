@@ -31,7 +31,6 @@ uint8_t kernel_stack_top[1];
 
 volatile uint32_t g_ticks = 0U;
 volatile bool g_user_running = false;
-volatile uint32_t g_user_deadline = 0U;
 
 void test_stubs_reset(void)
 {
@@ -41,7 +40,6 @@ void test_stubs_reset(void)
     g_test_ticks = 0U;
     g_ticks = 0U;
     g_user_running = false;
-    g_user_deadline = 0U;
     test_stubs_clear_kprintf();
 }
 
@@ -108,6 +106,18 @@ uint32_t hal_irq_save(void)
 void hal_irq_restore(uint32_t flags)
 {
     (void)flags;
+}
+
+void hal_irq_enable(void)
+{
+}
+
+void hal_irq_disable(void)
+{
+}
+
+void hal_wait_for_interrupt(void)
+{
 }
 
 uint32_t pit_ticks(void)

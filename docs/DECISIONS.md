@@ -634,3 +634,105 @@ SysV/Unix kernels either omit the kernel from the process table or represent it 
 ## References
 - `kernel/core/pcb.c`
 - `docs/EXP06-PCB.md`
+
+---
+
+## ADR-018: Table-Driven Process State Machine, Single Writer, Events, and PID 0 Exemption
+
+## Status
+Accepted
+
+## Context
+In Experiment 6, `proc_set_state()` accepted any target state `1..5` directly, allowing impossible jumps (such as `ZOMBIE -> RUNNING` or `NEW -> ZOMBIE`), leaving state invariants unenforced, and offering no transition audit log. Experiment 7 introduces a formal process state machine covering `UNUSED`, `NEW`, `READY`, `RUNNING`, `BLOCKED`, and `ZOMBIE`.
+
+## Decision
+1. **Table-driven transitions (`next_state[6][10]`)**: Legal transitions are specified as a static `6 x 10` lookup matrix indexed by `(current_state, event)`, with `-1` for every illegal `(state, event)` pair. Only the 12 legal pairs transition:
+   - `UNUSED + ALLOC -> NEW`, `NEW + ADMIT -> READY`, `NEW + ABORT -> UNUSED`
+   - `READY + DISPATCH -> RUNNING`, `READY + KILL -> ZOMBIE`
+   - `RUNNING + PREEMPT -> READY`, `RUNNING + BLOCK -> BLOCKED`, `RUNNING + EXIT -> ZOMBIE`, `RUNNING + KILL -> ZOMBIE`
+   - `BLOCKED + WAKE -> READY`, `BLOCKED + KILL -> ZOMBIE`
+   - `ZOMBIE + REAP -> UNUSED`
+2. **Events rather than raw target states**: Callers pass `enum proc_event` (`kernel/core/procevent.h`) to `proc_apply_event()`, never raw `enum proc_state` values. Illegal `(state, event)` combinations fail loudly with `PANIC("illegal event %s in state %s (pid %u)")`.
+3. **Only one writer of `->state`**: `proc_apply_event()` in `kernel/core/pcb.c` is the sole function permitted to write `p->state` (`proc_set_state()` is removed). A static lint check (`scripts/check-state-writes.sh`, invoked by `make lint`) fails the build if any source outside `kernel/core/pcb.c` (and `tests/unit/`) assigns to `->state` or `.state`.
+4. **Post-transition invariants (`I1..I6`) & trace ring buffer**: Every legal transition appends an entry `{seq, pid, from, to, event}` to a 32-entry ring buffer and calls `proc_check_invariants()`, which `PANIC`s on any violation of `I1..I6`.
+5. **Exemption of kernel PID 0**: Per ADR-017, `proc_table[0]` (`"kernel"`) retains `PROC_RUNNING` permanently and never goes through `proc_apply_event()`. PID 0 is excluded from invariants `I1..I6` except where explicitly named: `I2` requires `proc_current()` to equal `proc_table[0]` whenever no `pid >= 1` process is `RUNNING`, and `I6` accepts slot `0` as a valid live parent while PID 0 itself has `parent == -1`.
+
+## Consequences
+### Positive
+- Every state change passes through one auditable gate with compile-time/lint enforcement against bypasses.
+- Transition bugs and invariant violations (`I1..I6`) fail immediately with exact diagnostic context instead of corrupting scheduler state.
+- The 32-entry transition ring buffer provides deterministic post-mortem and trace inspection (`proc_trace_dump_pid()`).
+
+### Negative
+- Direct state assignment is forbidden even in ad-hoc debugging helpers outside `TEST_BUILD` unit hooks.
+
+## References
+- `include/myos/procstate.h`
+- `kernel/core/procevent.h`
+- `kernel/core/pcb.c`
+- `scripts/check-state-writes.sh`
+- `docs/EXP07-STATE-MACHINE.md`
+
+---
+
+## ADR-019: Watchdog Charges CPU Time, Not Wall-Clock Time
+
+## Status
+Accepted
+
+## Context
+Experiment 5b/6 enforced the `USER_MAX_TICKS = 50` watchdog limit using a wall-clock deadline (`g_user_deadline = pit_ticks() + USER_MAX_TICKS`). Once Experiment 7 introduces `sys_sleep(ticks)` (which puts a process into `PROC_BLOCKED` for up to `MAX_SLEEP_TICKS = 1000` ticks), a wall-clock deadline would falsely kill any process that sleeps longer than 50 ticks even though it consumed almost no CPU time.
+
+## Decision
+- Remove `g_user_deadline` and wall-clock watchdog comparisons.
+- Charge `cur->cpu_ticks++` in the PIT IRQ0 handler **only** when `cur->pid != 0` and `cur->state == PROC_RUNNING`. Time spent in `PROC_BLOCKED` (or `PROC_READY` / `PROC_NEW` / `PROC_ZOMBIE`) is never charged to `cpu_ticks`.
+- Trigger the watchdog (`"USER KILLED: CPU time limit exceeded\n"` followed by `user_exit(USER_STATUS_WATCHDOG)`) only when `user_is_running() && ((tf->cs & 3U) == 3U) && (cur->pid != 0U) && (cur->state == PROC_RUNNING) && (cur->cpu_ticks > USER_MAX_TICKS)`.
+- Keep `ticks_after()` (`kernel/include/pit.h`) for wrap-safe sleep wake-up deadline comparisons (`ticks_after(now, wake_tick) || (now == wake_tick)`).
+
+## Consequences
+### Positive
+- Sleeping user processes (`sys_sleep(60)`, up to `MAX_SLEEP_TICKS = 1000`) are never killed for blocking.
+- Infinite CPU loops (`evil_loop`) still terminate reliably after `50` CPU ticks (`0.5 s` at `100 Hz`).
+
+### Negative
+- None; `cpu_ticks` now reflects actual CPU consumption rather than elapsed wall time.
+
+## References
+- `kernel/drivers/pit.c`
+- `kernel/core/pcb.c`
+- `kernel/core/user.c`
+- `docs/EXP07-STATE-MACHINE.md`
+
+---
+
+## ADR-020: `sys_sleep` Without a Scheduler (Blocking on Process Kernel Stack)
+
+## Status
+Accepted (Temporary until Experiment 9 scheduler)
+
+## Context
+Experiment 7 requires real `RUNNING -> BLOCKED -> READY -> RUNNING` transitions via `sys_sleep(ticks)`, even though multi-process scheduling and `switch_to()` are not implemented until Experiment 9.
+
+## Decision
+- In `sys_sleep(ticks)`:
+  - Reject ring-0 callers (`!ctx->from_user`) with `-EPERM` and `ticks > MAX_SLEEP_TICKS` (`1000`) with `-EINVAL`.
+  - Treat `ticks == 0` as `sys_yield()` (`PREEMPT -> DISPATCH`), returning `0` immediately.
+  - Otherwise set `wait_reason = PROC_WAIT_SLEEP`, `wake_tick = now + ticks`, apply `PROC_EV_BLOCK` (`RUNNING -> BLOCKED`, restoring `proc_current()` to kernel PID 0 per `I2`), and idle inside the syscall on the process's own 8 KiB kernel stack:
+    `while (p->state == PROC_BLOCKED) { hal_irq_enable(); hal_wait_for_interrupt(); }`
+  - Because the CPU is already at `CPL=0`, PIT IRQ0 interrupts the `hlt` loop without a stack switch (pushing a ring-0 frame onto the same process kernel stack). `pit_irq_handler()` calls `proc_wake_expired()`, which applies `PROC_EV_WAKE` (`BLOCKED -> READY`) once `ticks_after(now, wake_tick) || (now == wake_tick)`.
+  - Once `p->state != PROC_BLOCKED`, `sys_sleep` calls `hal_irq_disable()`, applies `PROC_EV_DISPATCH` (`READY -> RUNNING`), and returns `0` through the normal `iret` path (which restores ring-3 `EFLAGS` with `IF=1`).
+- Experiment 9 replaces this single-process `hlt` wait loop with a scheduler invocation (`schedule()` / `switch_to()`) so other `READY` processes run while the caller is `BLOCKED`.
+
+## Consequences
+### Positive
+- Exercises genuine `BLOCKED`/`WAKE`/`READY`/`DISPATCH` transitions and nested ring-0 timer interrupts on per-process kernel stacks without needing full context switching yet.
+- Keeps the CPU idle in `hlt` rather than busy-spinning during sleep.
+
+### Negative
+- No other user process can run while one process is sleeping until Experiment 9 introduces `switch_to()`.
+
+## References
+- `kernel/syscall/syscall.c`
+- `kernel/core/pcb.c`
+- `kernel/drivers/pit.c`
+- `docs/EXP07-STATE-MACHINE.md`

@@ -11,10 +11,10 @@
 #include "arch/x86/gdt.h"
 #include "arch/x86/tss.h"
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "ksafe.h"
 #include "kstring.h"
 #include "panic.h"
-#include "pit.h"
 #include <myos/errno.h>
 #include <myos/procstate.h>
 #include <myos/usermode.h>
@@ -23,17 +23,11 @@
 #include <stdint.h>
 
 struct kernel_ctx g_kernel_ctx;
-volatile uint32_t g_user_deadline = 0U;
 volatile bool g_user_running = false;
 
 bool user_is_running(void)
 {
     return g_user_running;
-}
-
-uint32_t user_deadline(void)
-{
-    return g_user_deadline;
 }
 
 static int user_run_internal(const struct user_image *img, struct pcb **keep_zombie_out)
@@ -79,6 +73,8 @@ static int user_run_internal(const struct user_image *img, struct pcb **keep_zom
         return -EINVAL;
     }
 
+    (void)proc_apply_event(pcb, PROC_EV_ADMIT);
+
     /*
      * Program GDT[3..4] (USER_CS/USER_DS) to this process's slot base and
      * point TSS.esp0 at this process's 8 KiB kernel stack. Segment register
@@ -88,17 +84,18 @@ static int user_run_internal(const struct user_image *img, struct pcb **keep_zom
     gdt_set_user_base(slot_base);
     tss_set_kernel_stack((uint32_t)pcb->kstack_top);
 
+    (void)proc_apply_event(pcb, PROC_EV_DISPATCH);
     proc_set_current(pcb);
-    proc_set_state(pcb, PROC_RUNNING);
 
-    g_user_deadline = pit_ticks() + USER_MAX_TICKS;
     g_user_running = true;
 
     const int status = usermode_enter_asm(pcb->aspace.entry_offset,
                                           pcb->aspace.initial_user_esp);
 
     /* Transition exited/faulted/killed process to ZOMBIE and restore kernel PCB. */
-    proc_set_state(pcb, PROC_ZOMBIE);
+    const enum proc_event end_ev =
+        (status < USER_STATUS_FAULT_BASE) ? PROC_EV_EXIT : PROC_EV_KILL;
+    (void)proc_apply_event(pcb, end_ev);
     pcb->exit_status = status;
     proc_set_current(kernel_pcb);
     tss_set_kernel_stack(tss_kernel_stack_top());
@@ -137,6 +134,5 @@ __attribute__((noreturn)) void user_exit(int status)
 {
     hal_irq_disable();
     g_user_running = false;
-    g_user_deadline = 0U;
     usermode_return_asm(status);
 }

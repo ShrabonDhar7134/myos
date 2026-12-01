@@ -16,9 +16,11 @@
 
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "stubs/kernel_stubs.h"
 #include "syscall.h"
 #include "uaccess.h"
+#include "user.h"
 
 int main(void)
 {
@@ -51,9 +53,17 @@ int main(void)
     assert(strcmp(name, "getppid") == 0);
     assert(nargs == 0U);
 
-    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(syscall_lookup_test(SYS_PROCINFO, &name, &nargs) == 0);
     assert(strcmp(name, "procinfo") == 0);
     assert(nargs == 3U);
+
+    assert(syscall_lookup_test(SYS_SLEEP, &name, &nargs) == 0);
+    assert(strcmp(name, "sleep") == 0);
+    assert(nargs == 1U);
+
+    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(strcmp(name, "yield") == 0);
+    assert(nargs == 0U);
 
     assert(syscall_lookup_test(SYS_MAX, &name, &nargs) == -ENOSYS);
     assert(syscall_lookup_test(UINT32_MAX, &name, &nargs) == -ENOSYS);
@@ -85,8 +95,8 @@ int main(void)
     /* Allocate a child PCB and make it current to verify getpid/getppid */
     struct pcb *const child = proc_alloc("child", 0U);
     assert(child != NULL);
-    proc_set_state(child, PROC_RUNNING);
-    proc_set_current(child);
+    (void)proc_apply_event(child, PROC_EV_ADMIT);
+    (void)proc_apply_event(child, PROC_EV_DISPATCH);
 
     tf.eax = SYS_GETPID;
     syscall_dispatch(&tf);
@@ -99,17 +109,26 @@ int main(void)
     /* Restore kernel as current before cleanup */
     struct pcb *const kernel = proc_find(0U);
     assert(kernel != NULL);
+    (void)proc_apply_event(child, PROC_EV_EXIT);
     proc_set_current(kernel);
-    proc_set_state(child, PROC_ZOMBIE);
     proc_free(child);
 
     tf.eax = SYS_TICKS;
     syscall_dispatch(&tf);
     assert(tf.eax == 42U);
 
-    /* sys_exit rejected when not called from running user mode */
+    /* sys_exit, sys_sleep, sys_yield rejected with -EPERM from ring 0 */
     tf.eax = SYS_EXIT;
     tf.ebx = 0U;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EPERM);
+
+    tf.eax = SYS_SLEEP;
+    tf.ebx = 1U;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EPERM);
+
+    tf.eax = SYS_YIELD;
     syscall_dispatch(&tf);
     assert((int32_t)tf.eax == -EPERM);
 
@@ -186,6 +205,37 @@ int main(void)
     tf.edx = sizeof(struct proc_info);
     syscall_dispatch(&tf);
     assert((int32_t)tf.eax == -EFAULT);
+
+    /* Ring-3 sys_sleep validation and sys_yield */
+    struct pcb *const uproc = proc_alloc("uproc", 0U);
+    assert(uproc != NULL);
+    (void)proc_apply_event(uproc, PROC_EV_ADMIT);
+    (void)proc_apply_event(uproc, PROC_EV_DISPATCH);
+    g_user_running = true;
+
+    tf.cs = USER_CS;
+    tf.eax = SYS_SLEEP;
+    tf.ebx = 0xFFFFFFFFU;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EINVAL);
+
+    tf.eax = SYS_SLEEP;
+    tf.ebx = MAX_SLEEP_TICKS + 1U;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EINVAL);
+
+    tf.eax = SYS_SLEEP;
+    tf.ebx = 0U;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == 0);
+
+    tf.eax = SYS_YIELD;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == 0);
+
+    g_user_running = false;
+    (void)proc_apply_event(uproc, PROC_EV_EXIT);
+    proc_free(uproc);
 
     printf("test_syscall_table: ALL PASS\n");
     return 0;

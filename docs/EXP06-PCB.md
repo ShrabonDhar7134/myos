@@ -106,7 +106,7 @@ Experiment 6 upgrades MyOS from a single anonymous user sandbox into a real proc
 ```
 
 - **Experiment 6**: `proc_set_state()` is the single state mutator and validates that the target state is a valid `enum proc_state` (`1..5`) and never `PROC_UNUSED` directly (`proc_free()` clears the struct). `user_run()` allocates (`NEW`), enters ring 3 (`RUNNING`), records exit status on exit (`ZOMBIE`), and immediately reaps (`proc_free()` -> `UNUSED`) as a stand-in for `wait()`. Kernel PID 0 stays `RUNNING` permanently in Exp 6.
-- **Experiment 7 (`exp07-state-machine`)**: Will add an explicit legal-transition matrix (rejecting invalid jumps such as `ZOMBIE -> RUNNING` or `NEW -> ZOMBIE`), `READY` and `BLOCKED` transitions, and clean handling of kernel vs. user `RUNNING` states.
+- **Experiment 7 (`exp07-state-machine`, see [EXP07-STATE-MACHINE](EXP07-STATE-MACHINE.md))**: Replaced `proc_set_state()` with the table-driven `proc_apply_event()` state machine (`next_state[6][10]`, `I1..I6` invariants, 32-entry trace ring, `scripts/check-state-writes.sh`), added `wake_tick` and `wait_reason` to `struct pcb` (`112` bytes on i386 in Exp 7), and implemented `READY`/`BLOCKED` transitions via `sys_sleep` and `sys_yield`.
 
 ---
 

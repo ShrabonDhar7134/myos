@@ -14,6 +14,7 @@
 
 #include "arch/x86/gdt.h"
 #include "core/pcb.h"
+#include "core/procevent.h"
 #include "pit.h"
 #include "stubs/kernel_stubs.h"
 
@@ -62,7 +63,9 @@ static void test_alloc_pids_and_slot_reuse(void)
     assert(proc_user_base(p2) == 0x00500000U);
 
     /* Free slot 1 (pid 1) and allocate again: lowest free slot 1, NEW pid 3 */
-    proc_set_state(p1, PROC_ZOMBIE);
+    (void)proc_apply_event(p1, PROC_EV_ADMIT);
+    (void)proc_apply_event(p1, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p1, PROC_EV_EXIT);
     proc_free(p1);
     assert(proc_find(1U) == NULL);
 
@@ -166,20 +169,24 @@ static void test_parent_child_links(void)
 
 static void test_panic_paths(void)
 {
-    /* 1. proc_free of RUNNING process panics */
+    /* 1. proc_free of RUNNING process panics with illegal event REAP */
     test_stubs_reset();
     proc_init();
     struct pcb *const p = proc_alloc("running_proc", 0U);
     assert(p != NULL);
-    proc_set_state(p, PROC_RUNNING);
+    (void)proc_apply_event(p, PROC_EV_ADMIT);
+    (void)proc_apply_event(p, PROC_EV_DISPATCH);
     EXPECT_PANIC(proc_free(p));
+    assert(strstr(g_test_panic_msg, "illegal event REAP in state RUNNING") != NULL);
 
     /* 2. Stack canary corruption detected on proc_free */
     test_stubs_reset();
     proc_init();
     struct pcb *const smash = proc_alloc("smash", 0U);
     assert(smash != NULL);
-    proc_set_state(smash, PROC_ZOMBIE);
+    (void)proc_apply_event(smash, PROC_EV_ADMIT);
+    (void)proc_apply_event(smash, PROC_EV_DISPATCH);
+    (void)proc_apply_event(smash, PROC_EV_EXIT);
     *(volatile uint32_t *)smash->kstack_base = 0xDEADBEEFU;
     EXPECT_PANIC(proc_free(smash));
     assert(strstr(g_test_panic_msg, "kernel stack overflow detected") != NULL);
@@ -198,13 +205,13 @@ static void test_panic_paths(void)
     cur->magic = 0U;
     EXPECT_PANIC((void)proc_current());
 
-    /* 4. proc_set_state rejects PROC_UNUSED and invalid enum */
+    /* 4. proc_apply_event rejects illegal transition and invalid event */
     test_stubs_reset();
     proc_init();
     struct pcb *const sproc = proc_alloc("state", 0U);
     assert(sproc != NULL);
-    EXPECT_PANIC(proc_set_state(sproc, PROC_UNUSED));
-    EXPECT_PANIC(proc_set_state(sproc, (enum proc_state)99U));
+    EXPECT_PANIC((void)proc_apply_event(sproc, PROC_EV_EXIT));
+    EXPECT_PANIC((void)proc_apply_event(sproc, (enum proc_event)99U));
 }
 
 static void test_name_and_proc_fill_info(void)
@@ -230,12 +237,12 @@ static void test_name_and_proc_fill_info(void)
     p_short->name[15] = 'Y';
 
     /* Account ticks on p_short */
-    proc_set_state(p_short, PROC_RUNNING);
-    proc_set_current(p_short);
+    (void)proc_apply_event(p_short, PROC_EV_ADMIT);
+    (void)proc_apply_event(p_short, PROC_EV_DISPATCH);
     proc_account_tick();
     proc_account_tick();
+    (void)proc_apply_event(p_short, PROC_EV_EXIT);
     proc_set_current(proc_find(0U));
-    proc_set_state(p_short, PROC_ZOMBIE);
 
     /* Poison output struct with 0xAA before proc_fill_info */
     struct proc_info info;

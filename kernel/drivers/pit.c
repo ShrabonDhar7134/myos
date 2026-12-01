@@ -17,6 +17,7 @@
 #include "kprintf.h"
 #include "pic.h"
 #include "user.h"
+#include <myos/procstate.h>
 #include <myos/usermode.h>
 #include <stdint.h>
 
@@ -33,18 +34,26 @@ static void pit_irq_handler(const struct trapframe *tf)
     g_ticks = next;
 
     proc_account_tick();
+    proc_wake_expired();
 
+    const struct pcb *const cur = proc_current();
     /*
-     * Preemptively terminate runaway ring-3 programs (watchdog):
+     * Preemptively terminate runaway ring-3 programs (CPU-time watchdog,
+     * ADR-019): charge and enforce only while RUNNING at ring 3 so BLOCKED
+     * processes sleeping past USER_MAX_TICKS are not killed.
      * Send EOI BEFORE user_exit() because user_exit() never returns to
-     * irq_dispatch() (leaving IRQ0 masked/in-service would freeze the timer).
+     * dispatch_hardware_irq() (leaving IRQ0 masked/in-service would freeze ticks).
      */
-    if (user_is_running() && ((tf->cs & 3U) == 3U) && ticks_after(next, user_deadline())) {
+    if (user_is_running() &&
+        ((tf->cs & 3U) == 3U) &&
+        (cur->pid != 0U) &&
+        (cur->state == (uint32_t)PROC_RUNNING) &&
+        (cur->cpu_ticks > USER_MAX_TICKS)) {
         pic_send_eoi((uint8_t)PIT_IRQ);
         kprintf("USER KILLED: CPU time limit exceeded\n");
         user_exit(USER_STATUS_WATCHDOG);
     }
-    /* Otherwise EOI is sent by irq_dispatch immediately after this handler returns. */
+    /* Otherwise EOI is sent by dispatch_hardware_irq immediately after this returns. */
 }
 
 void pit_init(void)

@@ -13,9 +13,12 @@ extern const uint8_t user_img_hello_data[];
 extern const uint32_t user_img_hello_size;
 extern const uint8_t user_img_psdemo_data[];
 extern const uint32_t user_img_psdemo_size;
+extern const uint8_t user_img_statedemo_data[];
+extern const uint32_t user_img_statedemo_size;
 
 static struct user_image s_hello_image;
 static struct user_image s_psdemo_image;
+static struct user_image s_statedemo_image;
 
 const struct user_image *user_hello_image(void)
 {
@@ -35,6 +38,15 @@ const struct user_image *user_psdemo_image(void)
     return &s_psdemo_image;
 }
 
+const struct user_image *user_statedemo_image(void)
+{
+    s_statedemo_image.data = user_img_statedemo_data;
+    s_statedemo_image.size = (size_t)user_img_statedemo_size;
+    s_statedemo_image.entry_offset = 0U;
+    s_statedemo_image.name = "statedemo";
+    return &s_statedemo_image;
+}
+
 #ifdef TEST_USER_SUITE
 
 #define DECLARE_EVIL_SYM(name) \
@@ -52,8 +64,9 @@ DECLARE_EVIL_SYM(evil_stack);
 DECLARE_EVIL_SYM(evil_loop);
 DECLARE_EVIL_SYM(evil_syscalls);
 DECLARE_EVIL_SYM(evil_procinfo);
+DECLARE_EVIL_SYM(evil_sleep);
 
-#define EVIL_IMAGE_COUNT 11U
+#define EVIL_IMAGE_COUNT 12U
 
 static struct user_image s_evil_images[EVIL_IMAGE_COUNT];
 
@@ -78,6 +91,7 @@ const struct user_image *user_evil_images(size_t *count_out)
     INIT_EVIL_ENTRY(8U, evil_loop, "evil_loop");
     INIT_EVIL_ENTRY(9U, evil_syscalls, "evil_syscalls");
     INIT_EVIL_ENTRY(10U, evil_procinfo, "evil_procinfo");
+    INIT_EVIL_ENTRY(11U, evil_sleep, "evil_sleep");
 
     if (count_out != NULL) {
         *count_out = EVIL_IMAGE_COUNT;
