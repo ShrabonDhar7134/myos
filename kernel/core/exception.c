@@ -15,8 +15,8 @@
 #include "exception.h"
 #include "arch/hal.h"
 #include "arch/x86/trapframe.h"
+#include "core/pcb.h"
 #include "kprintf.h"
-#include "user.h"
 #include "vga.h"
 #include <myos/usermode.h>
 #include <stdint.h>
@@ -165,7 +165,7 @@ void exception_handler(const struct trapframe *tf)
                 (unsigned int)vec, name,
                 (unsigned int)tf->error_code,
                 (unsigned int)tf->eip);
-        user_exit(user_status_encode_fault(vec));
+        proc_exit_current(user_status_encode_fault(vec));
     }
 
     const uint32_t cr2 = read_cr2();

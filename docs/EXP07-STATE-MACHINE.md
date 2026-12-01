@@ -164,9 +164,9 @@ Because `sys_sleep_handler()` executes `sti; hlt` while already at **ring 0 (`CP
 
 **Why `hal_irq_disable()` is mandatory before returning**: `int $0x80` entered via an Interrupt Gate (`IF=0`), so `isr_common_stub`'s epilogue (`popl %gs..popal; addl $8, %esp; iret`) expects `IF=0` until `iret` atomically pops ring-3 `EFLAGS` (`IF=1`). Leaving `IF=1` after the sleep loop could let an IRQ interrupt `PROC_EV_DISPATCH` or trapframe restoration mid-unwind.
 
-### What Changes in Experiment 9 (Scheduler)
+### What Changes in Experiment 8a / Experiment 9 (Scheduler)
 
-In Experiment 9, `BLOCK` and `PREEMPT` call `schedule()` -> `switch_to(&cur->cpu_ctx, &next->cpu_ctx)`, saving `ESP` on the sleeping process's kernel stack and switching onto another `READY` process's kernel stack instead of idling in `hlt` on the sleeper's stack.
+> **Update (Experiment 8a)**: `ADR-020` was superseded by `ADR-021`, `ADR-022`, and `ADR-023` in [EXP08A-SCHEDULER-CORE](EXP08A-SCHEDULER-CORE.md). `sys_sleep()` and `sys_yield()` now call `sched()` -> `swtch(&p->ctx, g_sched_ctx)`, allowing other `READY` processes to run cooperatively while a caller sleeps, while `sched_run()` runs the single `sti; hlt; cli` idle loop on kernel PID `0`. Timer-driven preemption arrives in Experiment 9.
 
 ---
 

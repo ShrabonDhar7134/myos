@@ -708,10 +708,10 @@ Experiment 5b/6 enforced the `USER_MAX_TICKS = 50` watchdog limit using a wall-c
 ## ADR-020: `sys_sleep` Without a Scheduler (Blocking on Process Kernel Stack)
 
 ## Status
-Accepted (Temporary until Experiment 9 scheduler)
+Superseded by ADR-021 (Replaced in Experiment 8a by `sched_run()`, `sched()`, and `swtch()` — see ADR-021, ADR-022, ADR-023)
 
 ## Context
-Experiment 7 requires real `RUNNING -> BLOCKED -> READY -> RUNNING` transitions via `sys_sleep(ticks)`, even though multi-process scheduling and `switch_to()` are not implemented until Experiment 9.
+Experiment 7 required real `RUNNING -> BLOCKED -> READY -> RUNNING` transitions via `sys_sleep(ticks)`, even though multi-process context switching had not yet been implemented.
 
 ## Decision
 - In `sys_sleep(ticks)`:
@@ -721,7 +721,7 @@ Experiment 7 requires real `RUNNING -> BLOCKED -> READY -> RUNNING` transitions 
     `while (p->state == PROC_BLOCKED) { hal_irq_enable(); hal_wait_for_interrupt(); }`
   - Because the CPU is already at `CPL=0`, PIT IRQ0 interrupts the `hlt` loop without a stack switch (pushing a ring-0 frame onto the same process kernel stack). `pit_irq_handler()` calls `proc_wake_expired()`, which applies `PROC_EV_WAKE` (`BLOCKED -> READY`) once `ticks_after(now, wake_tick) || (now == wake_tick)`.
   - Once `p->state != PROC_BLOCKED`, `sys_sleep` calls `hal_irq_disable()`, applies `PROC_EV_DISPATCH` (`READY -> RUNNING`), and returns `0` through the normal `iret` path (which restores ring-3 `EFLAGS` with `IF=1`).
-- Experiment 9 replaces this single-process `hlt` wait loop with a scheduler invocation (`schedule()` / `switch_to()`) so other `READY` processes run while the caller is `BLOCKED`.
+- **Replacement (Experiment 8a)**: Replaced in Experiment 8a by the cooperative scheduler loop (`sched_run()` on `g_sched_ctx`), `sched()`, and stack-switching `swtch()`, plus removal of `g_kernel_ctx` / `usermode_enter_asm` / `usermode_return_asm` / `user_exit` and the in-syscall `hlt` loop. `sys_sleep()` now applies `PROC_EV_BLOCK` and calls `sched()`, allowing other `READY` processes to run while the caller sleeps, and `sched_run()` executes the single `sti; hlt; cli` idle path only when no process is `READY` and at least one is `BLOCKED`.
 
 ## Consequences
 ### Positive
@@ -729,10 +729,172 @@ Experiment 7 requires real `RUNNING -> BLOCKED -> READY -> RUNNING` transitions 
 - Keeps the CPU idle in `hlt` rather than busy-spinning during sleep.
 
 ### Negative
-- No other user process can run while one process is sleeping until Experiment 9 introduces `switch_to()`.
+- No other user process can run while one process is sleeping until Experiment 8a introduces `sched_run()` and `swtch()`.
 
 ## References
 - `kernel/syscall/syscall.c`
 - `kernel/core/pcb.c`
 - `kernel/drivers/pit.c`
 - `docs/EXP07-STATE-MACHINE.md`
+- Superseded by ADR-021, ADR-022, ADR-023
+
+---
+
+## ADR-021: Scheduler Context Design (xv6-Style Cooperative Stack Switch)
+
+## Status
+Accepted
+
+## Context
+Experiments 5b–7 used a single-user `setjmp`/`longjmp`-style launcher (`user_run` + `g_kernel_ctx` + `usermode_enter_asm`/`usermode_return_asm` + `user_exit`), which could run only one user process at a time and kept `sys_sleep` idling on the sleeper's own kernel stack (ADR-020). Experiment 8a establishes the multi-process foundation so multiple user processes can coexist, yield, and sleep while yielding the CPU to other `READY` processes.
+
+## Decision
+- Adopt an **xv6-style scheduler context architecture**:
+  - Each user process (`pid >= 1`) has its own 8 KiB kernel stack (`proc_kstacks[slot][8192]`) and a saved kernel context pointer `struct cpu_ctx *ctx` in `struct pcb`.
+  - `struct cpu_ctx` (`20` bytes) describes the saved stack frame layout pushed by `swtch()`: `{ uint32_t edi, esi, ebx, ebp, eip; }`. Only callee-saved registers (`EDI`, `ESI`, `EBX`, `EBP`) and the return `EIP` are saved on the stack; the caller already treats `EAX`, `ECX`, `EDX` as caller-saved under the i386 SysV/cdecl ABI.
+  - The kernel process (`pid 0`) owns the scheduler loop `sched_run()` running on the 16 KiB boot `kernel_stack`, with its saved context pointer `struct cpu_ctx *g_sched_ctx`.
+  - A process gives up the CPU **only** by transitioning out of `PROC_RUNNING` via `proc_apply_event()` and calling `sched()`, which calls `swtch(&prev->ctx, g_sched_ctx)` to return to the scheduler loop.
+  - Processes **never switch directly to each other**; every context switch passes through `g_sched_ctx` (`process A -> sched_run -> process B`).
+  - Newly spawned user processes have a fabricated kernel stack: a 76-byte ring-3 `struct trapframe` at `kstack_top - 76` (`CS=0x1B`, `SS/DS/ES/FS/GS=0x23`, `EFLAGS=0x202`, `EIP=entry_offset`, `USERESP=USER_STACK_TOP`) and a 20-byte `struct cpu_ctx` directly below it (`edi=esi=ebx=ebp=0`, `eip=proc_first_entry`). On first dispatch, `swtch()` returns into `proc_first_entry`, which jumps to `isr_return` to pop the trapframe and `iret` to ring 3.
+  - Invariant **I7**: `g_sched_ctx` is non-`NULL` whenever a user process has been switched in and remains active in the scheduler loop (`sched()` asserts `g_sched_ctx != NULL`).
+  - Remove `g_kernel_ctx`, `usermode_enter_asm`, `usermode_return_asm`, `user_exit`, and `g_user_running`. `user_run(img)` becomes a compatibility wrapper that calls `proc_spawn_user(img, 0)`, `sched_run()`, and returns the recorded exit status.
+
+## Consequences
+### Positive
+- Clean separation between kernel-stack execution (`proc_kstacks[slot]`) and the scheduler loop (`kernel_stack`), eliminating nested longjmp hacks.
+- Enables true multi-process concurrency for `sys_yield()`, `sys_sleep()`, and upcoming `fork()`/`exec()`/`wait()` in Experiment 8b.
+- Every context switch returns to a single central loop (`sched_run()`) that checks stack canaries, updates `GDT` user base and `TSS.esp0`, and reaps kernel children (`ppid == 0`).
+
+### Negative
+- Two `swtch()` calls occur per process-to-process transition (`A -> sched_run -> B`) instead of one direct `A -> B` switch; negligible at MyOS's scale and much simpler to reason about and verify invariants.
+
+## Alternatives Considered
+- **Direct process-to-process `swtch(prev, next)`**: Rejected — complicates stack-canary checking on exit, zombie reaping (a dying process cannot safely free its own active kernel stack), and `idle` handling when no process is `READY`.
+- **Hardware x86 TSS task-gate switching**: Rejected — slower, non-portable across architectures (ARM64 HAL), and unnecessary.
+
+## References
+- `kernel/arch/x86/swtch.S`, `kernel/arch/x86/swtch.h`
+- `kernel/core/sched.c`, `kernel/core/sched.h`
+- `kernel/core/user.c`, `kernel/core/pcb.c`
+- `docs/EXP08A-SCHEDULER-CORE.md`
+
+---
+
+## ADR-022: Concurrency by Disabling Interrupts (Single CPU)
+
+## Status
+Accepted
+
+## Context
+MyOS currently targets a uniprocessor (single-CPU) 32-bit x86 system. Shared kernel state (`proc_table`, `s_trace_ring`, `g_ticks`, `g_sched_ctx`, `s_last_slot`) is accessed both from kernel threads/syscalls and from the PIT IRQ0 interrupt handler (`proc_account_tick`, `proc_wake_expired`). Without explicit interrupt-discipline invariants, an interrupt arriving mid-transition or mid-switch could observe torn PCB/scheduler state or lose a wakeup before `hlt`.
+
+## Decision
+Enforce single-CPU mutual exclusion by disabling maskable interrupts (`IF=0`) across all kernel-data critical sections, expressed as six numbered invariants:
+
+- **(K1)** All shared kernel data (`proc_table`, trace ring `s_trace_ring`, tick counters `g_ticks` / `cpu_ticks`) is accessed only with `IF=0`, except by the IRQ0 handler which runs with `IF=0` by hardware construction (all IDT entries are 32-bit Interrupt Gates).
+- **(K2)** User processes execute at ring 3 (`CPL=3`) with `IF=1` (`EFLAGS = 0x202`, `IOPL=0`).
+- **(K3)** The scheduler loop (`sched_run()`) runs with `IF=0` everywhere except for the single `sti; hlt` idle instruction pair (`hal_wait_for_interrupt()`), immediately followed by `cli` (`hal_irq_disable()`).
+- **(K4)** `swtch()` is always called with `IF=0` (both from `sched_run()` and from `sched()`).
+- **(K5)** A running user process blocks or yields only by transitioning out of `PROC_RUNNING` via `proc_apply_event()` and then calling `sched()`, all with `IF=0`.
+- **(K6)** No kernel function may return to user mode with `IF=0` incorrectly: every return to ring 3 goes through `iret` (either via `isr_return` on `proc_first_entry` or on trap/syscall exit), which atomically restores the user's `EFLAGS` (`IF=1`).
+
+### Why `(K3)`'s `sti; hlt` Has No Lost-Wakeup Race
+Per Intel SDM Vol. 2B (`STI — Set Interrupt Flag`), executing `STI` when `IF=0` delays the enabling of external maskable interrupts until **after the immediately following instruction completes** (a one-instruction interrupt shadow). In the sequence `sti; hlt`:
+1. While `sched_run()` checks `sched_pick_next()` and `has_blocked_process()` with `IF=0`, no `WAKE` interrupt can arrive between the check and `hlt`.
+2. `sti` sets the interrupt shadow so no IRQ can be delivered *between* `sti` and `hlt`.
+3. `hlt` enters the halted state and the interrupt shadow expires, so any pending or subsequent IRQ0 immediately wakes the CPU, enters the IDT Interrupt Gate (`IF=0`), runs `proc_wake_expired()`, and returns to the instruction right after `hlt`, which is `cli` (`hal_irq_disable()`).
+4. Thus a `WAKE` event can never be missed before `hlt` sleeps.
+
+## Consequences
+### Positive
+- Simple, lock-free critical sections on uniprocessor x86 with zero deadlock risk.
+- Eliminates race conditions between `sched_run()` / `sched()` and `pit_irq_handler()`.
+
+### Negative
+- Interrupts remain masked while inside the kernel (`IF=0`), increasing interrupt latency if long kernel operations are added later.
+- Will require spinlocks alongside interrupt disabling if SMP is ever introduced.
+
+## Alternatives Considered
+- **Fine-grained spinlocks with `IF=1` in kernel**: Rejected — unnecessary complexity on a single CPU and prone to IRQ-reentrancy deadlocks without disciplined `spin_lock_irqsave`.
+
+## References
+- Intel SDM Vol. 2B (`STI`, `HLT`, `IRET`)
+- `kernel/arch/x86/hal.c` (`hal_wait_for_interrupt`)
+- `kernel/core/sched.c`
+
+---
+
+## ADR-023: Deterministic Round-Robin Dispatch Order by Slot Index
+
+## Status
+Accepted
+
+## Context
+When multiple user processes are `PROC_READY`, `sched_run()` needs a deterministic, starvation-free selection rule that is pure and unit-testable on the host without hardware dependencies. Because processes are stored in `proc_table[MAX_PROCS]` (`MAX_PROCS = 16`, slot `0` reserved for kernel PID `0`, slots `1..15` for user processes) and freed slots are reused lowest-free-first while PIDs increase monotonically (ADR-016), slot order and PID order can differ after exits and respawns.
+
+## Decision
+- Implement pure function `int sched_pick_next(const struct pcb *table, uint32_t nslots, uint32_t last_slot)`:
+  - Scans slots starting at `(last_slot + 1) % nslots` and wrapping around through `last_slot` (checking up to `nslots` steps), **always skipping slot `0`** (kernel).
+  - Skips `PROC_UNUSED`, `PROC_NEW`, `PROC_BLOCKED`, `PROC_ZOMBIE`, and `PROC_RUNNING`.
+  - Returns the **smallest slot index greater than `last_slot` (wrapping around past slot `0` back to `1..last_slot`)** whose state is `PROC_READY`, or `-1` if no user slot is `PROC_READY`.
+- **Rule is by SLOT index, not PID**: Once a slot is freed and reused for a new process, a higher-numbered PID placed into a lower slot index (e.g., PID `5` in slot `1`) will precede an older lower-PID process residing in a higher slot index (e.g., PID `2` in slot `3`) when scanning wraps past `0`.
+- Inside `sched_run()`:
+  - If `sched_pick_next()` returns a valid slot `s > 0`, `last_slot` is updated to `s` and that process is dispatched.
+  - If `sched_pick_next()` returns `-1` and at least one user slot (`1..15`) is `PROC_BLOCKED`, the scheduler idles via `sti; hlt; cli` (ADR-022 K3).
+  - If `sched_pick_next()` returns `-1` and no user slot is `PROC_BLOCKED` (no live runnable/blocked user process remains after kernel-child reaping), `sched_run()` returns.
+
+## Consequences
+### Positive
+- Completely deterministic and starvation-free round-robin over active `READY` slots.
+- O(`MAX_PROCS`) = O(16) bounded execution with zero dynamic allocation and zero hardware coupling (host unit-testable).
+
+### Negative
+- Dispatch order follows slot index rather than strict PID creation order after slot reuse (documented as expected behaviour).
+- No priorities or time-slice preemption yet (out of scope for Experiment 8a; timer preemption and priorities arrive in Experiment 9).
+
+## Alternatives Considered
+- **Always scan from slot 1**: Rejected — would starve higher-numbered slots whenever slot 1 yields and remains `READY`.
+- **Scan by smallest/next PID**: Rejected — requires sorting or tracking PIDs across wrap/gaps instead of a simple bounded circular scan over `proc_table`.
+
+## References
+- `kernel/core/sched.c`, `kernel/core/sched.h`
+- `tests/unit/test_sched.c`
+
+---
+
+## ADR-024: FPU/SIMD Disabled for User Mode Until Lazy FPU Switching
+
+## Status
+Accepted (Temporary until hardening phase / lazy FPU switching)
+
+## Context
+Context switching (`swtch()`) saves and restores only general-purpose integer callee-saved registers (`EDI`, `ESI`, `EBX`, `EBP`, `EIP`, `ESP`). It does **not** save or restore x87 FPU (`ST0..ST7`), MMX, or SSE (`XMM0..XMM7`) register state. Leaving FPU/SIMD instructions enabled in ring 3 without per-process `FXSAVE`/`FXRSTOR` state isolation creates a covert channel and silent register corruption between processes: process B could read floating-point or SIMD values left behind by process A, or overwrite A's values across a yield/sleep.
+
+## Decision
+- During scheduler execution (`sched_run()`), explicitly disable x87/MMX and SSE/SIMD execution for ring 3 (saving `CR0`/`CR4` on entry and restoring them on exit so ring-0 `exp05a` exception register dumps retain `CR0=0x00000011`):
+  - Set `CR0.EM` (bit 2, Emulation) and `CR0.TS` (bit 3, Task Switched).
+  - Clear `CR4.OSFXSR` (bit 9) and `CR4.OSXMMEXCPT` (bit 10).
+- Build the kernel with `-mgeneral-regs-only` (already enforced in `Makefile` `CFLAGS`) so kernel code itself never emits x87/MMX/SSE instructions.
+- Under these control bits (Intel SDM Vol. 3A, Section 2.5 & Table 2-2):
+  - Ring-3 x87/MMX instructions (e.g., `fld1`) raise **`#NM` (Device Not Available, vector 7, no error code)**.
+  - Ring-3 SSE instructions (e.g., `pxor %xmm0, %xmm0`) raise **`#UD` (Invalid Opcode, vector 6, no error code)**.
+  - Both are caught by `exception_handler()` as ring-3 user faults (`USER FAULT`), terminating the offending process cleanly via `proc_exit_current(0x100 | vector)` (`0x107` / `0x106`).
+
+## Consequences
+### Positive
+- Eliminates cross-process FPU/MMX/SSE register leakage and covert channels without adding `512`-byte `FXSAVE` buffers to every PCB yet.
+- Fails loudly and deterministically (`#NM` / `#UD`) if any ring-3 binary attempts to use floating-point or SIMD instructions.
+
+### Negative
+- Ring-3 programs cannot use x87/MMX/SSE floating-point operations until lazy FPU switching (`TS` trap + `FXSAVE`/`FXRSTOR`) is implemented in the hardening phase.
+
+## Alternatives Considered
+- **Eager `FXSAVE`/`FXRSTOR` on every `swtch()`**: Rejected — enlarges `struct pcb` / kernel stacks by 512 bytes (16-byte aligned) and adds context-switch cost before userland uses FPU.
+- **Leave FPU/SIMD enabled without saving**: Rejected — leaks sensitive register state across user processes (covert channel) and corrupts FPU calculations across context switches.
+
+## References
+- Intel SDM Vol. 3A, Section 2.5 ("Control Registers"), Table 2-2 ("x87 FPU and SIMD Floating-Point Control Bits")
+- `kernel/arch/x86/hal.c`
+- `user/tests/evil_fpu.S`, `user/tests/evil_sse.S`
+- `docs/THREAT_MODEL.md`
+

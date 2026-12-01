@@ -65,8 +65,16 @@ DECLARE_EVIL_SYM(evil_loop);
 DECLARE_EVIL_SYM(evil_syscalls);
 DECLARE_EVIL_SYM(evil_procinfo);
 DECLARE_EVIL_SYM(evil_sleep);
+#ifdef TEST_FPU_SUITE
+DECLARE_EVIL_SYM(evil_fpu);
+DECLARE_EVIL_SYM(evil_sse);
+#endif
 
+#ifdef TEST_FPU_SUITE
+#define EVIL_IMAGE_COUNT 14U
+#else
 #define EVIL_IMAGE_COUNT 12U
+#endif
 
 static struct user_image s_evil_images[EVIL_IMAGE_COUNT];
 
@@ -92,6 +100,10 @@ const struct user_image *user_evil_images(size_t *count_out)
     INIT_EVIL_ENTRY(9U, evil_syscalls, "evil_syscalls");
     INIT_EVIL_ENTRY(10U, evil_procinfo, "evil_procinfo");
     INIT_EVIL_ENTRY(11U, evil_sleep, "evil_sleep");
+#ifdef TEST_FPU_SUITE
+    INIT_EVIL_ENTRY(12U, evil_fpu, "evil_fpu");
+    INIT_EVIL_ENTRY(13U, evil_sse, "evil_sse");
+#endif
 
     if (count_out != NULL) {
         *count_out = EVIL_IMAGE_COUNT;
@@ -100,3 +112,33 @@ const struct user_image *user_evil_images(size_t *count_out)
 }
 
 #endif /* TEST_USER_SUITE */
+
+#ifdef TEST_SCHED_IMAGES
+
+extern const uint8_t user_img_yielder_data[];
+extern const uint32_t user_img_yielder_size;
+extern const uint8_t user_img_sleeper_data[];
+extern const uint32_t user_img_sleeper_size;
+
+static struct user_image s_yielder_image;
+static struct user_image s_sleeper_image;
+
+const struct user_image *user_yielder_image(void)
+{
+    s_yielder_image.data = user_img_yielder_data;
+    s_yielder_image.size = (size_t)user_img_yielder_size;
+    s_yielder_image.entry_offset = 0U;
+    s_yielder_image.name = "yielder";
+    return &s_yielder_image;
+}
+
+const struct user_image *user_sleeper_image(void)
+{
+    s_sleeper_image.data = user_img_sleeper_data;
+    s_sleeper_image.size = (size_t)user_img_sleeper_size;
+    s_sleeper_image.entry_offset = 0U;
+    s_sleeper_image.name = "sleeper";
+    return &s_sleeper_image;
+}
+
+#endif /* TEST_SCHED_IMAGES */

@@ -78,7 +78,7 @@ Per ADR-005:
 **Page size**: 4 KiB (0x1000).
 **Kernel stack**: 16 KiB boot stack (`kernel_stack`, slot 0) plus per-process 8 KiB stacks (`proc_kstacks[16][8192]` with `KSTACK_CANARY = 0x4B53544B`; guarded by non-present page after paging).
 
-**Current state**: Experiment 7 builds on Experiment 6's 16-slot static PCB table (`kernel/core/pcb.c`, `kernel/core/pcb.h`, `kernel/core/procevent.h`) with a table-driven Process State Machine (`next_state[6][10]`, single writer `proc_apply_event()`, invariants `I1..I6`, 32-entry trace ring buffer, and `scripts/check-state-writes.sh` lint check per ADR-018), CPU-time watchdog charging only `RUNNING` ticks (ADR-019), `sys_sleep` / `sys_yield` (`ADR-020`), `user/init/statedemo.c`, and `user/tests/evil_sleep.c`. `fork`/`exec`/`wait`, multi-process scheduling, and paging remain planned for Experiments 8–9 & 13.
+**Current state**: Experiment 8a builds on Experiment 7's 16-slot PCB table and state machine (`kernel/core/pcb.c`, `kernel/core/pcb.h`, `kernel/core/procevent.h`) by replacing the single-run `g_kernel_ctx`/`usermode.S` launcher with an xv6-style cooperative scheduler core (`kernel/core/sched.c`, `kernel/core/sched.h`, `g_sched_ctx`), stack-switching `swtch()` + `proc_first_entry` (`kernel/arch/x86/swtch.S`, `kernel/arch/x86/swtch.h`, `isr_return` in `isr.S`), `proc_spawn_user()` / `proc_exit_current()`, real multi-process `sys_sleep`/`sys_yield` switching, ring-3 FPU/SIMD isolation (`ADR-024`), and `scripts/check-sched-rules.sh`. `fork`/`exec`/`wait` (Experiment 8b), timer-driven preemption (Experiment 9), and paging (Experiment 13) remain planned.
 
 ## Hardware Abstraction Layer (HAL) Plan
 

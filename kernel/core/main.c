@@ -13,6 +13,7 @@
 #include "config.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -255,7 +256,6 @@ void kmain(const struct myos_bootinfo *bootinfo)
     KASSERT(bootinfo->magic == MYOS_BOOTINFO_MAGIC);
 
     kprintf("MyOS kernel v0.1\n");
-
 #if defined(TEST_BUILD) && defined(TEST_PANIC)
     PANIC("test panic %d", 42);
 #endif
@@ -308,6 +308,43 @@ void kmain(const struct myos_bootinfo *bootinfo)
     tss_init();
     kprintf("TSS loaded (selector 0x28)\n");
 
+#if defined(TEST_BUILD) && defined(TEST_SCHED_YIELD)
+    const struct pcb *const y1 = proc_spawn_user(user_yielder_image(), 0U);
+    const struct pcb *const y2 = proc_spawn_user(user_yielder_image(), 0U);
+    KASSERT((y1 != NULL) && (y2 != NULL));
+    const uint32_t pid1 = y1->pid;
+    const uint32_t pid2 = y2->pid;
+    sched_run();
+    int st1 = -1;
+    int st2 = -1;
+    KASSERT(sched_take_exit_status(pid1, &st1) && (st1 == 0));
+    KASSERT(sched_take_exit_status(pid2, &st2) && (st2 == 0));
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_SCHED_SLEEP_YIELD)
+    const struct pcb *const slp = proc_spawn_user(user_sleeper_image(), 0U);
+    const struct pcb *const yld = proc_spawn_user(user_yielder_image(), 0U);
+    KASSERT((slp != NULL) && (yld != NULL));
+    const uint32_t slp_pid = slp->pid;
+    const uint32_t yld_pid = yld->pid;
+    console_set_quiet(true);
+    sched_run();
+    console_set_quiet(false);
+    int st_slp = -1;
+    int st_yld = -1;
+    KASSERT(sched_take_exit_status(slp_pid, &st_slp) && (st_slp == 0));
+    KASSERT(sched_take_exit_status(yld_pid, &st_yld) && (st_yld == 0));
+    kprintf("State trace for pid %u:\n", (unsigned int)slp_pid);
+    proc_trace_dump_pid(slp_pid);
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#else
     kprintf("User mode: entering ring 3\n");
     const int hello_status = user_run(user_hello_image());
     kprintf("User program exited with status %d\n", hello_status);
@@ -356,6 +393,12 @@ void kmain(const struct myos_bootinfo *bootinfo)
 #elif defined(TEST_BUILD) && defined(TEST_REAP_RUNNING)
     extern void trigger_reap_running_test(void);
     trigger_reap_running_test();
+#elif defined(TEST_BUILD) && defined(TEST_SCHED_SMASH)
+    const struct pcb *const slp = proc_spawn_user(user_sleeper_image(), 0U);
+    KASSERT(slp != NULL);
+    sched_arm_smash_test();
+    sched_run();
+    hal_halt();
 #else
 #if defined(TEST_BUILD) && defined(TEST_TRIGGER_NMI)
     __asm__ volatile("int $2");
@@ -367,6 +410,7 @@ void kmain(const struct myos_bootinfo *bootinfo)
 #endif
     hal_halt();
 #endif
+#endif /* TEST_SCHED_YIELD / TEST_SCHED_SLEEP_YIELD */
 }
 
 #if defined(TEST_BUILD) && defined(TEST_USER_SUITE)
@@ -484,6 +528,8 @@ void run_user_isolation_suite(void)
             (unsigned int)base_a, (unsigned int)base_b);
     kprintf("slot isolation OK\n");
 
+    sched_set_keep_zombie(proc_b->slot, false);
+    sched_set_keep_zombie(proc_a->slot, false);
     proc_free(proc_b);
     proc_free(proc_a);
 #endif /* TEST_PCB_SLOTS */

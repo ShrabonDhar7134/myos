@@ -1,56 +1,79 @@
 /*
- * MyOS User-Mode Program Runner & Exit Context (Experiments 5b + 6)
+ * MyOS User-Mode Program Spawner & Compatibility Runner (Experiment 8a)
  *
- * Runs one user-mode program at a time at ring 3 inside its per-process
- * 1 MiB segmented slot [base, base + USER_SIZE) (per ADR-013 & ADR-016),
- * backed by a real PCB, monotonic PID, and per-process 8 KiB kernel stack.
+ * Replaces the single-run setjmp/longjmp launcher with proc_spawn_user()
+ * (allocating a per-process 1 MiB slot + fabricated kernel stack frame) and
+ * sched_run() cooperative scheduling (ADR-021).
  */
 
 #include "user.h"
 #include "arch/hal.h"
-#include "arch/x86/gdt.h"
-#include "arch/x86/tss.h"
+#include "arch/x86/swtch.h"
+#include "arch/x86/trapframe.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "ksafe.h"
 #include "kstring.h"
 #include "panic.h"
 #include <myos/errno.h>
-#include <myos/procstate.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-struct kernel_ctx g_kernel_ctx;
-volatile bool g_user_running = false;
-
-bool user_is_running(void)
-{
-    return g_user_running;
-}
-
-static int user_run_internal(const struct user_image *img, struct pcb **keep_zombie_out)
+static bool user_image_valid(const struct user_image *img)
 {
     if ((img == NULL) || (img->data == NULL)) {
-        return -EINVAL;
+        return false;
     }
     if ((img->size == 0U) || (img->size > USER_MAX_IMAGE)) {
-        return -EINVAL;
+        return false;
     }
     if (img->entry_offset >= img->size) {
-        return -EINVAL;
+        return false;
+    }
+    return true;
+}
+
+static void fabricate_user_kstack(struct pcb *pcb)
+{
+    const uintptr_t tf_addr = pcb->kstack_top - sizeof(struct trapframe);
+    const uintptr_t ctx_addr = tf_addr - sizeof(struct cpu_ctx);
+    struct trapframe *const tf = (struct trapframe *)tf_addr;
+    struct cpu_ctx *const ctx = (struct cpu_ctx *)ctx_addr;
+
+    (void)kmemset(tf, (struct kmem_fill){.byte = 0U, .len = sizeof(*tf)});
+    tf->gs = (uint32_t)USER_DS;
+    tf->fs = (uint32_t)USER_DS;
+    tf->es = (uint32_t)USER_DS;
+    tf->ds = (uint32_t)USER_DS;
+    tf->eip = pcb->aspace.entry_offset;
+    tf->cs = (uint32_t)USER_CS;
+    tf->eflags = (uint32_t)USER_INITIAL_EFLAGS;
+    tf->useresp = pcb->aspace.initial_user_esp;
+    tf->ss = (uint32_t)USER_DS;
+
+    ctx->edi = 0U;
+    ctx->esi = 0U;
+    ctx->ebx = 0U;
+    ctx->ebp = 0U;
+    ctx->eip = (uint32_t)(uintptr_t)proc_first_entry;
+    pcb->ctx = ctx;
+}
+
+struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
+{
+    if (!user_image_valid(img)) {
+        return NULL;
     }
 
-    struct pcb *const kernel_pcb = proc_find(0U);
-    if (kernel_pcb == NULL) {
-        PANIC("kernel PCB (pid 0) missing");
-    }
-
+    const uint32_t irq_flags = hal_irq_save();
     const char *const proc_name = (img->name != NULL) ? img->name : "user";
-    struct pcb *const pcb = proc_alloc(proc_name, 0U);
+    struct pcb *const pcb = proc_alloc(proc_name, ppid);
     if (pcb == NULL) {
-        return -ENOMEM;
+        hal_irq_restore(irq_flags);
+        return NULL;
     }
 
     const uint32_t slot_base = proc_user_base(pcb);
@@ -70,45 +93,44 @@ static int user_run_internal(const struct user_image *img, struct pcb **keep_zom
                         USER_SIZE - USER_CODE_OFFSET,
                         img->data, img->size) != KSAFE_OK) {
         proc_free(pcb);
+        hal_irq_restore(irq_flags);
+        return NULL;
+    }
+
+    fabricate_user_kstack(pcb);
+    (void)proc_apply_event(pcb, PROC_EV_ADMIT);
+    hal_irq_restore(irq_flags);
+    return pcb;
+}
+
+static int user_run_internal(const struct user_image *img, struct pcb **keep_zombie_out)
+{
+    if (!user_image_valid(img)) {
         return -EINVAL;
     }
 
-    (void)proc_apply_event(pcb, PROC_EV_ADMIT);
+    struct pcb *const pcb = proc_spawn_user(img, 0U);
+    if (pcb == NULL) {
+        return -ENOMEM;
+    }
 
-    /*
-     * Program GDT[3..4] (USER_CS/USER_DS) to this process's slot base and
-     * point TSS.esp0 at this process's 8 KiB kernel stack. Segment register
-     * loads in usermode_enter_asm() right before iret latch the updated GDT
-     * descriptors.
-     */
-    gdt_set_user_base(slot_base);
-    tss_set_kernel_stack((uint32_t)pcb->kstack_top);
+    const uint32_t target_pid = pcb->pid;
 
-    (void)proc_apply_event(pcb, PROC_EV_DISPATCH);
-    proc_set_current(pcb);
+#ifdef TEST_USER_SUITE
+    if (keep_zombie_out != NULL) {
+        sched_set_keep_zombie(pcb->slot, true);
+    }
+#endif
 
-    g_user_running = true;
+    sched_run();
 
-    const int status = usermode_enter_asm(pcb->aspace.entry_offset,
-                                          pcb->aspace.initial_user_esp);
+    int status = 0;
+    if (!sched_take_exit_status(target_pid, &status)) {
+        PANIC("missing exit status for pid %u", (unsigned int)target_pid);
+    }
 
-    /* Transition exited/faulted/killed process to ZOMBIE and restore kernel PCB. */
-    const enum proc_event end_ev =
-        (status < USER_STATUS_FAULT_BASE) ? PROC_EV_EXIT : PROC_EV_KILL;
-    (void)proc_apply_event(pcb, end_ev);
-    pcb->exit_status = status;
-    proc_set_current(kernel_pcb);
-    tss_set_kernel_stack(tss_kernel_stack_top());
-    proc_check_canary(pcb);
-
-    /*
-     * Reaping by the launcher (user_run) is a temporary stand-in for sys_wait()
-     * (Experiment 8). Test hooks may retain the ZOMBIE PCB via keep_zombie_out.
-     */
     if (keep_zombie_out != NULL) {
         *keep_zombie_out = pcb;
-    } else {
-        proc_free(pcb);
     }
 
     return status;
@@ -129,10 +151,3 @@ int user_run_keep_zombie(const struct user_image *img, struct pcb **pcb_out)
     return user_run_internal(img, pcb_out);
 }
 #endif
-
-__attribute__((noreturn)) void user_exit(int status)
-{
-    hal_irq_disable();
-    g_user_running = false;
-    usermode_return_asm(status);
-}

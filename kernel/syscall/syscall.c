@@ -15,9 +15,9 @@
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "pit.h"
 #include "uaccess.h"
-#include "user.h"
 #include <myos/errno.h>
 #include <myos/procinfo.h>
 #include <myos/procstate.h>
@@ -122,10 +122,12 @@ static int32_t sys_ticks_handler(const struct syscall_ctx *ctx,
 static int32_t sys_exit_handler(const struct syscall_ctx *ctx,
                                 const struct syscall_args *args)
 {
-    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
+    const struct pcb *const cur = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (cur->pid == 0U) ||
+        (cur->state != (uint32_t)PROC_RUNNING)) {
         return -EPERM;
     }
-    user_exit(user_status_encode_exit((int)args->arg[0]));
+    proc_exit_current(user_status_encode_exit((int)args->arg[0]));
 }
 
 static int32_t sys_getppid_handler(const struct syscall_ctx *ctx,
@@ -171,21 +173,23 @@ static int32_t sys_yield_handler(const struct syscall_ctx *ctx,
                                  const struct syscall_args *args)
 {
     (void)args;
-    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
+    struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (p->pid == 0U) ||
+        (p->state != (uint32_t)PROC_RUNNING)) {
         return -EPERM;
     }
 
-    struct pcb *const p = proc_current();
     (void)proc_apply_event(p, PROC_EV_PREEMPT);
-    /* Experiment 9 replaces this immediate re-dispatch with the scheduler. */
-    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    sched();
     return 0;
 }
 
 static int32_t sys_sleep_handler(const struct syscall_ctx *ctx,
                                  const struct syscall_args *args)
 {
-    if ((ctx == NULL) || !ctx->from_user || !user_is_running()) {
+    struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (p->pid == 0U) ||
+        (p->state != (uint32_t)PROC_RUNNING)) {
         return -EPERM;
     }
 
@@ -197,7 +201,6 @@ static int32_t sys_sleep_handler(const struct syscall_ctx *ctx,
         return sys_yield_handler(ctx, args);
     }
 
-    struct pcb *const p = proc_current();
     const uint32_t now = pit_ticks();
     uint32_t wake = now + ticks;
     if (wake == 0U) {
@@ -207,24 +210,7 @@ static int32_t sys_sleep_handler(const struct syscall_ctx *ctx,
     p->wait_reason = (uint32_t)PROC_WAIT_SLEEP;
     p->wake_tick = wake;
     (void)proc_apply_event(p, PROC_EV_BLOCK);
-
-    /*
-     * Block on this process's own 8 KiB kernel stack (ADR-020).
-     * Because the CPU is already at CPL=0 inside the syscall, when IRQ0 fires
-     * during hlt there is NO privilege-level stack switch via TSS.esp0: the
-     * CPU pushes the 3-dword ring-0 frame (EFLAGS, CS=0x08, EIP) directly onto
-     * this same kernel stack below the syscall frame. Interrupts must be
-     * disabled again before returning to isr_common_stub's iret so DISPATCH
-     * and trapframe unwind execute atomically with IF=0.
-     */
-    while (p->state == (uint32_t)PROC_BLOCKED) {
-        hal_irq_enable();
-        hal_wait_for_interrupt();
-        __asm__ volatile("" : : : "memory");
-    }
-    hal_irq_disable();
-
-    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    sched();
     return 0;
 }
 

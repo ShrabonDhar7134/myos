@@ -8,7 +8,9 @@
  */
 
 #include "core/pcb.h"
+#include "arch/hal.h"
 #include "core/procevent.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -400,7 +402,7 @@ void proc_init(void)
     k->caps = CAP_NONE;
     k->slot = 0U;
     k->aspace = (struct aspace){0U, 0U, 0U, 0U};
-    k->cpu_ctx = (struct cpu_ctx){0U};
+    k->ctx = NULL;
     k->kstack_base = (uintptr_t)kernel_stack_bottom;
     k->kstack_top = (uintptr_t)kernel_stack_top;
     write_kstack_canary(k->kstack_base);
@@ -468,7 +470,7 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
         .entry_offset = USER_CODE_OFFSET,
         .initial_user_esp = USER_STACK_TOP
     };
-    p->cpu_ctx = (struct cpu_ctx){0U};
+    p->ctx = NULL;
     p->kstack_base = (uintptr_t)&proc_kstacks[free_slot][0];
     p->kstack_top = (uintptr_t)&proc_kstacks[free_slot][KSTACK_SIZE];
     write_kstack_canary(p->kstack_base);
@@ -507,6 +509,22 @@ void proc_free(struct pcb *p)
     }
 
     (void)proc_apply_event(p, ev);
+}
+
+__attribute__((noreturn)) void proc_exit_current(int status)
+{
+    hal_irq_disable();
+    struct pcb *const p = proc_current();
+    if ((p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        PANIC("proc_exit_current called without RUNNING user process");
+    }
+
+    p->exit_status = (int32_t)status;
+    const enum proc_event ev =
+        (status < USER_STATUS_FAULT_BASE) ? PROC_EV_EXIT : PROC_EV_KILL;
+    (void)proc_apply_event(p, ev);
+    sched();
+    hal_halt();
 }
 
 void proc_wake_expired(void)
@@ -568,6 +586,25 @@ void proc_set_current(struct pcb *p)
 {
     pcb_validate(p);
     s_current_slot = (int32_t)p->slot;
+}
+
+const struct pcb *proc_table_raw(void)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_table_raw before proc_init");
+    }
+    return proc_table;
+}
+
+struct pcb *proc_slot(uint32_t slot)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_slot before proc_init");
+    }
+    if (slot >= MAX_PROCS) {
+        PANIC("proc_slot out of range (%u)", (unsigned int)slot);
+    }
+    return &proc_table[slot];
 }
 
 uint32_t proc_user_base(const struct pcb *p)
