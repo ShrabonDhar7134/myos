@@ -60,7 +60,7 @@ Per ADR-005:
 | 0x0009FC00 – 0x0009FFFF | EBDA (Extended BIOS Data Area) | 1 KiB, reserved |
 | 0x000A0000 – 0x000BFFFF | Video memory | VGA text buffer at `0xB8000` |
 | 0x000C0000 – 0x000FFFFF | ROMs / BIOS | Option ROMs, system BIOS |
-| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, 8 KiB `tss_kernel_stack`, `proc_table[16]`, `proc_kstacks[16][8192]`, `s_tss`, `s_gdt` (6 entries), `s_idt`, embedded `hello.bin` & `psdemo.bin` |
+| 0x00100000 – `__kernel_end` | Kernel physical image (`kernel.bin` + `.bss`) | `_kentry` at `0x100000`, 16 KiB `kernel_stack`, 8 KiB `tss_kernel_stack`, `proc_table[16]`, `proc_kstacks[16][8192]`, `s_trace_ring[32]`, `s_tss`, `s_gdt` (6 entries), `s_idt`, embedded `hello.bin`, `psdemo.bin` & `statedemo.bin` |
 | 0x00200000 – 0x002FFFFF | Exp 5a `uaccess` test window (`1 MiB`) | Ring-0 `int 0x80` self-test window (`base=0`, `[0x200000, 0x300000]`) |
 | 0x00300000 – 0x00300FFF | `TEST_USER_SUITE` memory canary (`4 KiB`) | Kernel-side integrity canary verified after hostile user suite |
 | 0x00400000 – 0x004FFFFF | Process slot `1` (`1 MiB`) | `USER_BASE + 0 * USER_SIZE`; `USER_CS`/`USER_DS` (`limit=0xFFFFF`, `G=0`), `[0..0xFFF]` NULL guard, `0x1000` code (`<= 512 KiB`), `0x0FFFF0` stack top |
@@ -78,7 +78,7 @@ Per ADR-005:
 **Page size**: 4 KiB (0x1000).
 **Kernel stack**: 16 KiB boot stack (`kernel_stack`, slot 0) plus per-process 8 KiB stacks (`proc_kstacks[16][8192]` with `KSTACK_CANARY = 0x4B53544B`; guarded by non-present page after paging).
 
-**Current state**: Experiment 6 adds the 16-slot static PCB table (`kernel/core/pcb.c`, `kernel/core/pcb.h`, ADR-016/017) with kernel PID `0`, monotonic PIDs, lowest-free-first `1 MiB` segmented memory slots (`gdt_set_user_base()`), per-process 8 KiB kernel stacks (`TSS.esp0`) with bottom canaries checked on PIT ticks and `proc_free()`, NMI iret handling, wrap-safe `ticks_after()`, `console_set_quiet()`, `sys_getppid`, `sys_procinfo` (`<myos/procinfo.h>`, `<myos/procstate.h>`), and `user/init/psdemo.c`. Enforced state transitions, `fork`/`wait`, scheduling, and paging remain planned for Experiments 7–9 & 13.
+**Current state**: Experiment 7 builds on Experiment 6's 16-slot static PCB table (`kernel/core/pcb.c`, `kernel/core/pcb.h`, `kernel/core/procevent.h`) with a table-driven Process State Machine (`next_state[6][10]`, single writer `proc_apply_event()`, invariants `I1..I6`, 32-entry trace ring buffer, and `scripts/check-state-writes.sh` lint check per ADR-018), CPU-time watchdog charging only `RUNNING` ticks (ADR-019), `sys_sleep` / `sys_yield` (`ADR-020`), `user/init/statedemo.c`, and `user/tests/evil_sleep.c`. `fork`/`exec`/`wait`, multi-process scheduling, and paging remain planned for Experiments 8–9 & 13.
 
 ## Hardware Abstraction Layer (HAL) Plan
 

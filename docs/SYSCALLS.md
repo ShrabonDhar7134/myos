@@ -129,6 +129,7 @@ Notes on Experiment 7 syscalls:
 - `sys_sleep(0)` returns `0` immediately and counts as a yield (`PREEMPT` -> `DISPATCH`).
 - `sys_sleep(ticks)` for `1 <= ticks <= MAX_SLEEP_TICKS` transitions `RUNNING -> BLOCKED` (`BLOCK`), wakes on PIT IRQ0 (`WAKE`), transitions `READY -> RUNNING` (`DISPATCH`), and returns `0`.
 - `sys_sleep` and `sys_yield` called from ring 0 (`from_user == false`) return `-EPERM` because kernel PID `0` cannot block or be preempted.
+- See [EXP07-STATE-MACHINE](EXP07-STATE-MACHINE.md) and `ADR-018`/`ADR-019`/`ADR-020` in [DECISIONS](DECISIONS.md) for the state machine and blocking design.
 
 ## Future Planned Syscalls (Experiments 8–14)
 
