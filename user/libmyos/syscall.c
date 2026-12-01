@@ -5,6 +5,7 @@
  */
 
 #include "myos.h"
+#include <myos/procinfo.h>
 #include <myos/syscall.h>
 #include <myos/types.h>
 #include <stddef.h>
@@ -54,6 +55,11 @@ pid_t sys_getpid(void)
     return (pid_t)syscall0(SYS_GETPID);
 }
 
+pid_t sys_getppid(void)
+{
+    return (pid_t)syscall0(SYS_GETPPID);
+}
+
 uint32_t sys_ticks(void)
 {
     return (uint32_t)syscall0(SYS_TICKS);
@@ -64,6 +70,14 @@ __attribute__((noreturn)) void sys_exit(int status)
     (void)syscall1(SYS_EXIT, (uint32_t)status);
     for (;;) {
     }
+}
+
+int sys_procinfo(pid_t pid, struct proc_info *buf, size_t buf_len)
+{
+    return (int)syscall3(SYS_PROCINFO,
+                         (uint32_t)pid,
+                         (uint32_t)(uintptr_t)buf,
+                         (uint32_t)buf_len);
 }
 
 size_t user_strlen(const char *s)
@@ -78,34 +92,22 @@ size_t user_strlen(const char *s)
     return n;
 }
 
-size_t user_itoa_dec(int32_t val, char *buf, size_t buf_size)
+size_t user_utoa_dec(uint32_t val, char *buf, size_t buf_size)
 {
     char rev[16];
     size_t rev_len = 0U;
     size_t out_len = 0U;
-    uint32_t mag = 0U;
 
     if ((buf == NULL) || (buf_size == 0U)) {
         return 0U;
     }
 
-    if (val < 0) {
-        if (out_len + 1U >= buf_size) {
-            buf[0] = '\0';
-            return 0U;
-        }
-        buf[out_len++] = '-';
-        mag = (uint32_t)(-(val + 1)) + 1U;
-    } else {
-        mag = (uint32_t)val;
-    }
-
-    if (mag == 0U) {
+    if (val == 0U) {
         rev[rev_len++] = '0';
     } else {
-        while ((mag > 0U) && (rev_len < sizeof(rev))) {
-            rev[rev_len++] = (char)('0' + (mag % 10U));
-            mag /= 10U;
+        while ((val > 0U) && (rev_len < sizeof(rev))) {
+            rev[rev_len++] = (char)('0' + (val % 10U));
+            val /= 10U;
         }
     }
 
@@ -116,9 +118,33 @@ size_t user_itoa_dec(int32_t val, char *buf, size_t buf_size)
     return out_len;
 }
 
+size_t user_itoa_dec(int32_t val, char *buf, size_t buf_size)
+{
+    if ((buf == NULL) || (buf_size == 0U)) {
+        return 0U;
+    }
+    if (val < 0) {
+        if (buf_size < 2U) {
+            buf[0] = '\0';
+            return 0U;
+        }
+        buf[0] = '-';
+        const uint32_t mag = (uint32_t)(-(val + 1)) + 1U;
+        return 1U + user_utoa_dec(mag, buf + 1, buf_size - 1U);
+    }
+    return user_utoa_dec((uint32_t)val, buf, buf_size);
+}
+
 void user_puts(const char *s)
 {
     if (s != NULL) {
         (void)sys_write(1, s, user_strlen(s));
     }
+}
+
+void user_put_u32(uint32_t val)
+{
+    char buf[16];
+    (void)user_utoa_dec(val, buf, sizeof(buf));
+    user_puts(buf);
 }

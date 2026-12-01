@@ -69,6 +69,7 @@ bool user_is_running(void);
 uint32_t user_deadline(void);
 
 const struct user_image *user_hello_image(void);
+const struct user_image *user_psdemo_image(void);
 #ifdef TEST_USER_SUITE
 const struct user_image *user_evil_images(size_t *count_out);
 #endif

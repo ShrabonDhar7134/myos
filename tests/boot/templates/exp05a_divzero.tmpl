@@ -42,9 +42,15 @@ Syscall validation: PASS
 TSS loaded (selector 0x28)
 User mode: entering ring 3
 Hello from ring 3!
-user: getpid=0
+user: getpid=1
 user: ticks advancing
 User program exited with status 0
+user: pid=2 ppid=0 state=RUNNING name=psdemo
+user: pid=0 ppid=0 state=RUNNING name=kernel
+User program exited with status 0
+PID  PPID STATE    NAME
+0    0    RUNNING  kernel
+Processes created: 2 (next pid 3)
 Self-tests: PASS
 *** CPU EXCEPTION ***
 Vector: 0 (#DE Divide Error)

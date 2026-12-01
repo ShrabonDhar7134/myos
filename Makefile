@@ -320,16 +320,18 @@ USER_LIB_OBJS      := $(USER_CRT0_OBJ) $(USER_LIB_OBJ)
 
 USER_HELLO_ELF     := $(USER_BUILD)/hello.elf
 USER_HELLO_BIN     := $(USER_BUILD)/hello.bin
+USER_PSDEMO_ELF    := $(USER_BUILD)/psdemo.elf
+USER_PSDEMO_BIN    := $(USER_BUILD)/psdemo.bin
 USER_EMBED_PROD_INC  := $(USER_BUILD)/user_embed_prod.inc
 USER_EMBED_SUITE_INC := $(USER_BUILD)/user_embed_suite.inc
 
 USER_ASM_EVIL_NAMES := evil_cli evil_out evil_seg evil_kmem evil_edge \
                        evil_int21 evil_div0 evil_stack evil_loop
-USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls
+USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls evil_procinfo
 USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES))
 USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES))
 
-.SECONDARY: $(USER_HELLO_ELF) $(USER_EVIL_ELFS)
+.SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_EVIL_ELFS)
 
 $(USER_CRT0_OBJ): $(USER_DIR)/libmyos/crt0.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -349,12 +351,29 @@ $(USER_HELLO_ELF): $(USER_LIB_OBJS) $(USER_BUILD)/hello.o $(USER_LDS) | $(BUILD_
 $(USER_HELLO_BIN): $(USER_HELLO_ELF) | $(BUILD_DIR)
 	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
+$(USER_BUILD)/psdemo.o: $(USER_DIR)/init/psdemo.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_PSDEMO_ELF): $(USER_LIB_OBJS) $(USER_BUILD)/psdemo.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/psdemo.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_PSDEMO_BIN): $(USER_PSDEMO_ELF) | $(BUILD_DIR)
+	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
 $(USER_BUILD)/evil_syscalls.o: $(USER_DIR)/tests/evil_syscalls.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(USER_BUILD)/evil_syscalls.elf: $(USER_LIB_OBJS) $(USER_BUILD)/evil_syscalls.o $(USER_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/evil_syscalls.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/evil_procinfo.o: $(USER_DIR)/tests/evil_procinfo.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/evil_procinfo.elf: $(USER_LIB_OBJS) $(USER_BUILD)/evil_procinfo.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/evil_procinfo.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 
 $(USER_BUILD)/%.o: $(USER_DIR)/tests/%.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -366,9 +385,10 @@ $(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LDS) | $(BUILD_DIR)
 $(USER_BUILD)/%.bin: $(USER_BUILD)/%.elf | $(BUILD_DIR)
 	$(OBJCOPY) -O binary $< $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
 
-$(USER_EMBED_PROD_INC): $(USER_HELLO_BIN) | $(BUILD_DIR)
+$(USER_EMBED_PROD_INC): $(USER_HELLO_BIN) $(USER_PSDEMO_BIN) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	@printf 'EMBED_USER_IMG hello, "%s"\n' "$(USER_HELLO_BIN)" > $@
+	@printf 'EMBED_USER_IMG psdemo, "%s"\n' "$(USER_PSDEMO_BIN)" >> $@
 
 $(USER_EMBED_SUITE_INC): $(USER_EVIL_BINS) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)

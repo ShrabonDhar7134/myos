@@ -313,6 +313,15 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("User program exited with status %d\n", hello_status);
     KASSERT(hello_status == 0);
 
+    const int psdemo_status = user_run(user_psdemo_image());
+    kprintf("User program exited with status %d\n", psdemo_status);
+    KASSERT(psdemo_status == 0);
+
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+
 #if CONFIG_BOOT_SELFTESTS
     kprintf("Self-tests: PASS\n");
 #endif

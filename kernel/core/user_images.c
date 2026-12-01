@@ -1,8 +1,8 @@
 /*
- * MyOS Embedded User Program Image Table (Experiment 5b)
+ * MyOS Embedded User Program Image Table (Experiments 5b + 6)
  *
- * Production kernels expose only `hello`. Hostile test images exist ONLY when
- * compiled with -DTEST_USER_SUITE.
+ * Production kernels expose only `hello` and `psdemo`. Hostile test images
+ * exist ONLY when compiled with -DTEST_USER_SUITE.
  */
 
 #include "user.h"
@@ -11,8 +11,11 @@
 
 extern const uint8_t user_img_hello_data[];
 extern const uint32_t user_img_hello_size;
+extern const uint8_t user_img_psdemo_data[];
+extern const uint32_t user_img_psdemo_size;
 
 static struct user_image s_hello_image;
+static struct user_image s_psdemo_image;
 
 const struct user_image *user_hello_image(void)
 {
@@ -21,6 +24,15 @@ const struct user_image *user_hello_image(void)
     s_hello_image.entry_offset = 0U;
     s_hello_image.name = "hello";
     return &s_hello_image;
+}
+
+const struct user_image *user_psdemo_image(void)
+{
+    s_psdemo_image.data = user_img_psdemo_data;
+    s_psdemo_image.size = (size_t)user_img_psdemo_size;
+    s_psdemo_image.entry_offset = 0U;
+    s_psdemo_image.name = "psdemo";
+    return &s_psdemo_image;
 }
 
 #ifdef TEST_USER_SUITE
@@ -39,8 +51,9 @@ DECLARE_EVIL_SYM(evil_div0);
 DECLARE_EVIL_SYM(evil_stack);
 DECLARE_EVIL_SYM(evil_loop);
 DECLARE_EVIL_SYM(evil_syscalls);
+DECLARE_EVIL_SYM(evil_procinfo);
 
-#define EVIL_IMAGE_COUNT 10U
+#define EVIL_IMAGE_COUNT 11U
 
 static struct user_image s_evil_images[EVIL_IMAGE_COUNT];
 
@@ -64,6 +77,7 @@ const struct user_image *user_evil_images(size_t *count_out)
     INIT_EVIL_ENTRY(7U, evil_stack, "evil_stack");
     INIT_EVIL_ENTRY(8U, evil_loop, "evil_loop");
     INIT_EVIL_ENTRY(9U, evil_syscalls, "evil_syscalls");
+    INIT_EVIL_ENTRY(10U, evil_procinfo, "evil_procinfo");
 
     if (count_out != NULL) {
         *count_out = EVIL_IMAGE_COUNT;
