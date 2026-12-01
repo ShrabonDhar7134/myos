@@ -17,8 +17,10 @@
 #include <myos/usermode.h>
 #include <stdint.h>
 
+_Static_assert((sizeof(struct tss) - 1U) == GDT_TSS_LIMIT, "GDT_TSS_LIMIT must match struct tss");
+
 uint8_t tss_kernel_stack[TSS_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
-static struct tss s_tss;
+static struct tss s_tss __attribute__((aligned(16)));
 
 static void tss_load_tr(uint16_t selector)
 {

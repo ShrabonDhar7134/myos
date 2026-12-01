@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #define EXCEPTION_VECTOR_COUNT 32U
+#define VECTOR_NMI             2U
 #define VECTOR_GP              13U
 #define VECTOR_PF              14U
 
@@ -148,10 +149,16 @@ static void print_registers(const struct trapframe *tf, uint32_t cr2)
             (unsigned int)read_cr3(), (unsigned int)read_cr4());
 }
 
-__attribute__((noreturn)) void exception_handler(const struct trapframe *tf)
+void exception_handler(const struct trapframe *tf)
 {
     const uint32_t vec = tf->vector;
     const char *name = (vec < EXCEPTION_VECTOR_COUNT) ? s_exception_names[vec] : "Unknown";
+
+    /* NMI (vector 2) is a hardware event, never a user fault: ignore and iret from any ring. */
+    if (vec == VECTOR_NMI) {
+        kprintf("NMI received (ignored)\n");
+        return;
+    }
 
     if ((tf->cs & 3U) == 3U) {
         kprintf("USER FAULT: vector %u (%s) err=0x%08x eip=0x%08x\n",

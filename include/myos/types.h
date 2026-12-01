@@ -57,7 +57,6 @@ typedef uint32_t cap_rights_t;
 typedef int32_t clockid_t;
 
 /* Additional POSIX errno values (core subset defined in <myos/errno.h>) */
-#define ESRCH        3
 #define EINTR        4
 #define ENXIO        6
 #define E2BIG        7

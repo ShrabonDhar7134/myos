@@ -32,6 +32,7 @@ __attribute__((noreturn)) void kpanic(const char *file, int line,
     char msg[PANIC_MSG_BUF_SIZE];
     va_list ap;
 
+    console_set_quiet(false);
     hal_vga_set_color((uint8_t)VGA_COLOR_WHITE, (uint8_t)VGA_COLOR_RED);
     panic_puts("*** KERNEL PANIC ***\n");
 

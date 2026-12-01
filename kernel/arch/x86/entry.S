@@ -16,6 +16,7 @@
 .code32
 .section .text.boot, "ax", @progbits
 .global _kentry
+.global kernel_stack_bottom
 .global kernel_stack_top
 
 _kentry:

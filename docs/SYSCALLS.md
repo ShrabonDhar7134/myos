@@ -88,7 +88,22 @@ struct rusage {
 ```
 _Static_assert(sizeof(struct rusage) == 144)_
 
-## Syscall Table (Experiment 5a/5b ABI)
+### `struct proc_info` (40 bytes, ABI v1)
+Defined in `<myos/procinfo.h>`, with process state constants in `<myos/procstate.h>`:
+```c
+struct proc_info {
+    uint32_t pid;            /* Process ID */
+    uint32_t ppid;           /* Parent process ID */
+    uint32_t state;          /* enum proc_state (0=UNUSED..5=ZOMBIE) */
+    uint32_t reserved0;      /* Always 0 in ABI v1 */
+    uint32_t cpu_ticks;      /* PIT ticks accumulated while current */
+    uint32_t created_tick;   /* PIT tick at process allocation */
+    char     name[16];       /* NUL-terminated, zero-padded to 16 bytes */
+};
+```
+_Static_assert(sizeof(struct proc_info) == 40)_
+
+## Syscall Table (Experiment 6 ABI)
 
 Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 
@@ -96,13 +111,15 @@ Defined in `<myos/syscall.h>` with error codes from `<myos/errno.h>`.
 |--------|------|------|--------|--------|--------|
 | 0 | `SYS_INVALID` (reserved) | — | `-ENOSYS` | `-ENOSYS` | implemented |
 | 1 | `sys_write` (`SYS_WRITE`) | `int fd, const void *buf, size_t len` | `ssize_t` bytes written | `-EBADF`, `-EFAULT`, `-EINVAL` | implemented |
-| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`0` for kernel/single user) | none | implemented |
+| 2 | `sys_getpid` (`SYS_GETPID`) | `void` | `pid_t` (`current->pid`) | none | implemented |
 | 3 | `sys_ticks` (`SYS_TICKS`) | `void` | `uint32_t` PIT ticks since boot | none | implemented |
-| 4 | `sys_exit` (`SYS_EXIT`) | `int status` | never (exits user context with `status & 0xFF`) | none | implemented |
+| 4 | `sys_exit` (`SYS_EXIT`) | `int status` | never (exits user context with `status & 0xFF`) | `-EPERM` (if kernel) | implemented |
+| 5 | `sys_getppid` (`SYS_GETPPID`) | `void` | `pid_t` (`current->ppid`) | none | implemented |
+| 6 | `sys_procinfo` (`SYS_PROCINFO`) | `pid_t pid, struct proc_info *buf, size_t buf_len` | `0` on success | `-EINVAL`, `-ESRCH`, `-EFAULT` | implemented |
 
 Constants:
 - `SYSCALL_VECTOR = 0x80`
-- `SYS_MAX = 5`
+- `SYS_MAX = 7`
 - `MAX_WRITE_LEN = 4096`
 
 ## Future Planned Syscalls (Experiments 6–14)

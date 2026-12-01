@@ -6,9 +6,17 @@
 #include "arch/hal.h"
 #include "serial.h"
 #include "vga.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 #define HAL_EFLAGS_IF 0x00000200U
+
+static bool s_console_quiet = false;
+
+void console_set_quiet(bool quiet)
+{
+    s_console_quiet = quiet;
+}
 
 void hal_outb(uint16_t port, uint8_t val)
 {
@@ -70,7 +78,9 @@ void hal_serial_init(void)
 
 void hal_serial_putc(char c)
 {
-    serial_putc(c);
+    if (!s_console_quiet) {
+        serial_putc(c);
+    }
 }
 
 void hal_vga_init(void)
@@ -90,7 +100,9 @@ void hal_vga_set_color(uint8_t fg, uint8_t bg)
 
 void hal_vga_putc(char c)
 {
-    vga_putc(c);
+    if (!s_console_quiet) {
+        vga_putc(c);
+    }
 }
 
 void hal_vga_puts(const char *s)

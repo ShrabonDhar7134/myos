@@ -520,3 +520,117 @@ Use x86 32-bit segmentation in the kernel GDT to isolate user code, data, and st
 - `kernel/arch/x86/gdt.c`
 - `kernel/core/user.c`
 - Intel SDM Vol. 3A, Chapter 3 (Protected-Mode Memory Management)
+
+---
+
+## ADR-014: Disable `misc-include-cleaner` Project-Wide in `.clang-tidy`
+
+## Status
+Accepted
+
+## Context
+Experiment 5b accumulated 57 inline `NOLINT(misc-include-cleaner)` comments because `clang-tidy`'s `misc-include-cleaner` check expects hosted standard headers (`<errno.h>`, `<string.h>`) rather than MyOS's freestanding headers (`<myos/errno.h>`, `kcompiler.h`) and flags transitive/project header usage as include-hygiene warnings rather than defects.
+
+## Decision
+- Disable `misc-include-cleaner` project-wide (`-misc-include-cleaner`) in `.clang-tidy` alongside `-bugprone-easily-swappable-parameters` (ADR-012).
+- Remove all inline `NOLINT(misc-include-cleaner)` comments that existed solely for this check.
+- Retain strict `NOLINT` discipline: any remaining `NOLINT` must be single-line, check-specific, strictly for real hardware access or freestanding limitations, and justified in `docs/LINT-SUPPRESSIONS.md`.
+
+## Consequences
+### Positive
+- Eliminates 57 noisy freestanding false positives while keeping all `bugprone-*`, `clang-analyzer-*`, `cert-*`, and other `misc-*` checks as errors.
+- Keeps source files clean and readable.
+
+### Negative
+- Unused `#include` directives are no longer flagged automatically by `clang-tidy`.
+- Mitigated by code review and `-Wall -Wextra -Werror`.
+
+## References
+- `.clang-tidy`
+- `docs/LINT-SUPPRESSIONS.md`
+
+---
+
+## ADR-015: Retain Boot Self-Tests in Production Kernel During Development (Gated for Phase B Hardening)
+
+## Status
+Accepted
+
+## Context
+The kernel runs boot-time self-tests (`run_kernel_selftests()`, `run_syscall_demo_and_validation()`) during `kmain()` to continuously verify `.bss` zeroing, `.data` integrity, safe arithmetic, `int $0x80` syscall validation, and ring-3 execution on every boot.
+
+## Decision
+- Keep boot self-tests active in the production kernel during Phase A lab development (`CONFIG_BOOT_SELFTESTS = 1`).
+- Gate them behind a `CONFIG_BOOT_SELFTESTS` switch (`kernel/include/config.h`) so Phase B hardening builds can disable them cleanly (`-DCONFIG_BOOT_SELFTESTS=0`) without removing test code or shifting fault/panic locations.
+
+## Consequences
+### Positive
+- Every production boot exercises core kernel invariants automatically during development.
+- Hardening builds have a single clean compile-time switch to strip self-tests.
+
+### Negative
+- Slightly larger production kernel binary and boot time during development.
+
+## References
+- `kernel/include/config.h`
+- `kernel/core/main.c`
+
+---
+
+## ADR-016: Process Control Block (PCB) & Process Table Design
+
+## Status
+Accepted
+
+## Context
+Experiment 6 introduces the Process Control Block (`struct pcb`) and a kernel process table before dynamic kernel heap (`kmalloc`) or virtual memory paging (`CR0.PG`, Experiment 13) exist. Processes need unique PIDs, parent-child linkage, isolated physical memory windows, isolated kernel stacks, and integrity checks.
+
+## Decision
+1. **Static process table**: `static struct pcb proc_table[MAX_PROCS]` with `MAX_PROCS = 16` (`slot 0` reserved for the kernel; slots `1..15` for user processes). No dynamic allocation is required before Experiment 12.
+2. **Slot indices for process tree links**: `parent`, `first_child`, and `next_sibling` store `int32_t` slot indices (`-1` = none) rather than raw `struct pcb *` pointers. Indices remain bounded (`[-1, MAX_PROCS)`), serialize cleanly for debugging, and prevent dangling kernel pointer dereferences across slot reuse.
+3. **Monotonic, never-reused PIDs**: `next_pid` increments monotonically from `1` on each `proc_alloc()` and is never reused even after `proc_free()`. If `next_pid` would wrap past `UINT32_MAX` (or `INT32_MAX` for signed `pid_t`), `proc_alloc()` fails cleanly (`NULL`, mapped to `-ENOMEM` at process creation) rather than wrapping and aliasing an existing PID.
+4. **Per-process segmented memory slots**: Before Experiment 13 paging, user slot `k` (`1 <= k < MAX_PROCS`) is assigned physical base `0x00400000 + (k - 1) * 0x00100000` (`USER_BASE + (k - 1) * USER_SIZE`) and size `USER_SIZE` (`1 MiB`). `proc_alloc()` selects the lowest free slot (`1..15`), so the first active user process always receives `0x00400000` and preserves Experiment 5b behaviour.
+5. **Per-process 8 KiB kernel stack with bottom canary**: Each user slot `1..15` has a dedicated 16-byte-aligned 8 KiB kernel stack (`proc_kstacks[MAX_PROCS][KSTACK_SIZE]`), and slot 0 uses the entry-code `kernel_stack`. `KSTACK_CANARY = 0x4B53544B` (`"KSTK"`) is written at the lowest word (`kstack_base`) at allocation (and boot for slot 0) and verified on timer ticks and `proc_free()`.
+6. **Integrity & future capability fields**: Every `struct pcb` carries `magic` (`PCB_MAGIC` while live, `0` when free) checked on every accessor (`PANIC` on corruption) and `caps` (`CAP_NONE = 0` in Experiment 6; capability enforcement begins in Phase B).
+
+## Consequences
+### Positive
+- Deterministic memory footprint with zero heap/allocator dependencies.
+- Multiple zombies or suspended processes can coexist in disjoint 1 MiB physical slots (`0x00400000..0x012FFFFF`, well within 128 MiB QEMU RAM).
+- Monotonic PIDs prevent stale-PID confusion and race conditions.
+- Stack overflow and PCB corruption fail loudly (`PANIC`) instead of silently corrupting adjacent structs.
+
+### Negative
+- Hard cap of 15 concurrent user processes (`MAX_PROCS - 1`) until dynamic tables/paging arrive.
+- `1 MiB` fixed slot size limits single-process memory until Experiment 13 paging.
+
+## References
+- `kernel/core/pcb.h`, `kernel/core/pcb.c`
+- `include/myos/procinfo.h`, `include/myos/procstate.h`
+- `docs/EXP06-PCB.md`
+
+---
+
+## ADR-017: Kernel Is Process 0 (`"kernel"`, `RUNNING`)
+
+## Status
+Accepted
+
+## Context
+SysV/Unix kernels either omit the kernel from the process table or represent it explicitly as PID 0 (swapper/idle). MyOS needs `proc_current()` to always return a valid live PCB even before any user program runs or after user programs exit, and `sys_procinfo(0, ...)` / `proc_dump()` need a consistent root parent for init/user processes (`ppid = 0`).
+
+## Decision
+- Slot `0` of `proc_table` is permanently initialized by `proc_init()` as PID `0`, PPID `0`, name `"kernel"`, state `PROC_RUNNING`, `parent = -1`, using the boot `kernel_stack` (with canary at `kernel_stack_bottom`).
+- In Experiment 6, process 0 stays permanently in `PROC_RUNNING` (even while a user process executes via `user_run()`, or once Experiment 7 introduces enforced state transitions, where the full kernel/user state machine is defined).
+
+## Consequences
+### Positive
+- `proc_current()` is never `NULL` after `proc_init()`, simplifying IRQ0 tick accounting and syscall handlers.
+- Every user process launched by the kernel has a valid parent (`ppid = 0`) in `proc_table[0]`, and `sys_procinfo(0, ...)` works uniformly.
+
+### Negative
+- While a single user process runs in Experiment 6, `proc_table[0]` remains `PROC_RUNNING` alongside the user process (`PROC_RUNNING`) until Experiment 7 enforces single-running-process transitions and scheduling.
+
+## References
+- `kernel/core/pcb.c`
+- `docs/EXP06-PCB.md`

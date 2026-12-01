@@ -18,6 +18,7 @@
 
 #ifndef __ASSEMBLER__
 
+#include "core/pcb.h"
 #include <myos/usermode.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -60,11 +61,15 @@ extern volatile uint32_t g_user_deadline;
 extern volatile bool g_user_running;
 
 int user_run(const struct user_image *img);
+#ifdef TEST_USER_SUITE
+int user_run_keep_zombie(const struct user_image *img, struct pcb **pcb_out);
+#endif
 __attribute__((noreturn)) void user_exit(int status);
 bool user_is_running(void);
 uint32_t user_deadline(void);
 
 const struct user_image *user_hello_image(void);
+const struct user_image *user_psdemo_image(void);
 #ifdef TEST_USER_SUITE
 const struct user_image *user_evil_images(size_t *count_out);
 #endif
