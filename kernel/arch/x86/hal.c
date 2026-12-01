@@ -76,7 +76,7 @@ void hal_wait_for_interrupt(void)
     __asm__ volatile("sti; hlt" : : : "memory");
 }
 
-void hal_disable_fpu_simd(void)
+void hal_disable_fpu_simd(uint32_t *saved_cr0_out, uint32_t *saved_cr4_out)
 {
     /*
      * Intel SDM Vol. 3A Section 2.5 & Table 2-2:
@@ -88,12 +88,24 @@ void hal_disable_fpu_simd(void)
     uint32_t cr4 = 0U;
 
     __asm__ volatile("movl %%cr0, %0" : "=r"(cr0));
+    if (saved_cr0_out != (void *)0) {
+        *saved_cr0_out = cr0;
+    }
     cr0 |= (HAL_CR0_EM | HAL_CR0_TS);
     __asm__ volatile("movl %0, %%cr0" : : "r"(cr0) : "memory");
 
     __asm__ volatile("movl %%cr4, %0" : "=r"(cr4));
+    if (saved_cr4_out != (void *)0) {
+        *saved_cr4_out = cr4;
+    }
     cr4 &= ~(HAL_CR4_OSFXSR | HAL_CR4_OSXMMEXCPT);
     __asm__ volatile("movl %0, %%cr4" : : "r"(cr4) : "memory");
+}
+
+void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4)
+{
+    __asm__ volatile("movl %0, %%cr0" : : "r"(saved_cr0) : "memory");
+    __asm__ volatile("movl %0, %%cr4" : : "r"(saved_cr4) : "memory");
 }
 
 void hal_serial_init(void)

@@ -26,5 +26,8 @@ bool sched_take_exit_status(uint32_t pid, int *status_out);
 #ifdef TEST_USER_SUITE
 void sched_set_keep_zombie(uint32_t slot, bool keep);
 #endif
+#ifdef TEST_SCHED_SMASH
+void sched_arm_smash_test(void);
+#endif
 
 #endif /* MYOS_CORE_SCHED_H */

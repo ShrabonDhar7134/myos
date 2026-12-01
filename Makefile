@@ -130,6 +130,12 @@ EXP07_ILLEGAL_IMAGE      := $(BUILD_DIR)/myos_exp07_illegal.img
 EXP07_INVARIANT_IMAGE    := $(BUILD_DIR)/myos_exp07_invariant.img
 EXP07_REAP_RUNNING_IMAGE := $(BUILD_DIR)/myos_exp07_reap_running.img
 
+# Exp08a test images (yielder, sleep_yield, stack_canary, fpu/sse suite)
+EXP08A_YIELD_IMAGE        := $(BUILD_DIR)/myos_exp08a_yield.img
+EXP08A_SLEEP_YIELD_IMAGE  := $(BUILD_DIR)/myos_exp08a_sleep_yield.img
+EXP08A_STACK_CANARY_IMAGE := $(BUILD_DIR)/myos_exp08a_stack_canary.img
+EXP08A_SUITE_IMAGE        := $(BUILD_DIR)/myos_exp08a_suite.img
+
 # Default target
 .PHONY: all
 all: $(EXP03_IMAGE)
@@ -338,15 +344,19 @@ USER_STATEDEMO_BIN := $(USER_BUILD)/statedemo.bin
 USER_EMBED_PROD_INC  := $(USER_BUILD)/user_embed_prod.inc
 USER_EMBED_SUITE_INC := $(USER_BUILD)/user_embed_suite.inc
 USER_EMBED_FPU_INC   := $(USER_BUILD)/user_embed_fpu.inc
+USER_EMBED_SCHED_INC := $(USER_BUILD)/user_embed_sched.inc
 
 USER_ASM_EVIL_NAMES := evil_cli evil_out evil_seg evil_kmem evil_edge \
                        evil_int21 evil_div0 evil_stack evil_loop
 USER_FPU_NAMES      := evil_fpu evil_sse
+USER_SCHED_NAMES    := yielder sleeper
 USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls evil_procinfo evil_sleep
 USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
 USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
+USER_SCHED_ELFS     := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_SCHED_NAMES))
+USER_SCHED_BINS     := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_SCHED_NAMES))
 
-.SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_STATEDEMO_ELF) $(USER_EVIL_ELFS)
+.SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_STATEDEMO_ELF) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS)
 
 $(USER_CRT0_OBJ): $(USER_DIR)/libmyos/crt0.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -407,6 +417,20 @@ $(USER_BUILD)/evil_sleep.o: $(USER_DIR)/tests/evil_sleep.c $(USER_DIR)/include/m
 $(USER_BUILD)/evil_sleep.elf: $(USER_LIB_OBJS) $(USER_BUILD)/evil_sleep.o $(USER_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/evil_sleep.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 
+$(USER_BUILD)/yielder.o: $(USER_DIR)/tests/yielder.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/yielder.elf: $(USER_LIB_OBJS) $(USER_BUILD)/yielder.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/yielder.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/sleeper.o: $(USER_DIR)/tests/sleeper.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/sleeper.elf: $(USER_LIB_OBJS) $(USER_BUILD)/sleeper.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/sleeper.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
 $(USER_BUILD)/%.o: $(USER_DIR)/tests/%.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) -m32 $(USER_INCLUDES) -c -x assembler-with-cpp $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -434,6 +458,13 @@ $(USER_EMBED_FPU_INC): $(patsubst %,$(USER_BUILD)/%.bin,$(USER_FPU_NAMES)) | $(B
 	@mkdir -p $(dir $@)
 	@: > $@
 	@for name in $(USER_FPU_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+$(USER_EMBED_SCHED_INC): $(USER_SCHED_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_SCHED_NAMES); do \
 		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
 	done
 
@@ -716,10 +747,17 @@ $(eval $(call EXP05A_KERNEL_RULES,exp07_illegal,-DTEST_BUILD -DTEST_ILLEGAL_TRAN
 $(eval $(call EXP05A_KERNEL_RULES,exp07_invariant,-DTEST_BUILD -DTEST_BREAK_INVARIANT))
 $(eval $(call EXP05A_KERNEL_RULES,exp07_reap_running,-DTEST_BUILD -DTEST_REAP_RUNNING))
 $(eval $(call EXP05A_KERNEL_RULES,exp08a_suite,-DTEST_BUILD -DTEST_USER_SUITE -DTEST_PCB_SLOTS -DTEST_STATE_TRACE -DTEST_FPU_SUITE))
+$(eval $(call EXP05A_KERNEL_RULES,exp08a_yield,-DTEST_BUILD -DTEST_SCHED_YIELD -DTEST_SCHED_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp08a_sleep_yield,-DTEST_BUILD -DTEST_SCHED_SLEEP_YIELD -DTEST_SCHED_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp08a_stack_canary,-DTEST_BUILD -DTEST_SCHED_SMASH -DTEST_SCHED_IMAGES))
 
 $(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 $(BUILD_DIR)/kernel_exp06_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 $(BUILD_DIR)/kernel_exp07_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
+$(BUILD_DIR)/kernel_exp08a_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC) $(USER_EMBED_FPU_INC)
+$(BUILD_DIR)/kernel_exp08a_yield/arch/x86/user_images.o: $(USER_EMBED_SCHED_INC)
+$(BUILD_DIR)/kernel_exp08a_sleep_yield/arch/x86/user_images.o: $(USER_EMBED_SCHED_INC)
+$(BUILD_DIR)/kernel_exp08a_stack_canary/arch/x86/user_images.o: $(USER_EMBED_SCHED_INC)
 $(BUILD_DIR)/kernel_exp08a_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC) $(USER_EMBED_FPU_INC)
 
 $(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
@@ -744,6 +782,18 @@ $(EXP07_INVARIANT_IMAGE): $(BUILD_DIR)/myos_exp05a_exp07_invariant.img
 	cp $< $@
 
 $(EXP07_REAP_RUNNING_IMAGE): $(BUILD_DIR)/myos_exp05a_exp07_reap_running.img
+	cp $< $@
+
+$(EXP08A_YIELD_IMAGE): $(BUILD_DIR)/myos_exp05a_exp08a_yield.img
+	cp $< $@
+
+$(EXP08A_SLEEP_YIELD_IMAGE): $(BUILD_DIR)/myos_exp05a_exp08a_sleep_yield.img
+	cp $< $@
+
+$(EXP08A_STACK_CANARY_IMAGE): $(BUILD_DIR)/myos_exp05a_exp08a_stack_canary.img
+	cp $< $@
+
+$(EXP08A_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_exp08a_suite.img
 	cp $< $@
 
 .PHONY: kernel kernel-skeleton
@@ -820,7 +870,8 @@ UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)
                $(UNIT_BUILD)/test_idt_encode $(UNIT_BUILD)/test_trapframe \
                $(UNIT_BUILD)/test_gdt_user $(UNIT_BUILD)/test_tss \
                $(UNIT_BUILD)/test_user_status $(UNIT_BUILD)/test_pcb \
-               $(UNIT_BUILD)/test_procstate $(UNIT_BUILD)/test_cpu_ctx
+               $(UNIT_BUILD)/test_procstate $(UNIT_BUILD)/test_cpu_ctx \
+               $(UNIT_BUILD)/test_sched
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -878,6 +929,10 @@ $(UNIT_BUILD)/test_cpu_ctx: $(UNIT_DIR)/test_cpu_ctx.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+$(UNIT_BUILD)/test_sched: $(UNIT_DIR)/test_sched.c $(KERNEL_DIR)/core/sched.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -895,14 +950,15 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_pcb
 	@$(UNIT_BUILD)/test_procstate
 	@$(UNIT_BUILD)/test_cpu_ctx
+	@$(UNIT_BUILD)/test_sched
 
 # ============================================================
 # Test targets
 # ============================================================
 
-# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07 + exp08a)
 .PHONY: test
-test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(EXP06_SUITE_IMAGE) $(EXP06_KSTACK_IMAGE) $(EXP06_NMI_IMAGE) $(EXP07_SUITE_IMAGE) $(EXP07_ILLEGAL_IMAGE) $(EXP07_INVARIANT_IMAGE) $(EXP07_REAP_RUNNING_IMAGE) $(USER_EVIL_ELFS)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(EXP06_SUITE_IMAGE) $(EXP06_KSTACK_IMAGE) $(EXP06_NMI_IMAGE) $(EXP07_SUITE_IMAGE) $(EXP07_ILLEGAL_IMAGE) $(EXP07_INVARIANT_IMAGE) $(EXP07_REAP_RUNNING_IMAGE) $(EXP08A_YIELD_IMAGE) $(EXP08A_SLEEP_YIELD_IMAGE) $(EXP08A_STACK_CANARY_IMAGE) $(EXP08A_SUITE_IMAGE) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -922,6 +978,8 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp06.sh
 	@echo "=== Running exp07 tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp07.sh
+	@echo "=== Running exp08a tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp08a.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \

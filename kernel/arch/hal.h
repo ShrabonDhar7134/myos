@@ -21,7 +21,8 @@ void hal_irq_disable(void);
 uint32_t hal_irq_save(void);
 void hal_irq_restore(uint32_t flags);
 void hal_wait_for_interrupt(void);
-void hal_disable_fpu_simd(void);
+void hal_disable_fpu_simd(uint32_t *saved_cr0_out, uint32_t *saved_cr4_out);
+void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4);
 
 void hal_serial_init(void);
 void hal_serial_putc(char c);

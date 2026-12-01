@@ -121,6 +121,22 @@ void hal_wait_for_interrupt(void)
 {
 }
 
+void hal_disable_fpu_simd(uint32_t *saved_cr0_out, uint32_t *saved_cr4_out)
+{
+    if (saved_cr0_out != NULL) {
+        *saved_cr0_out = 0U;
+    }
+    if (saved_cr4_out != NULL) {
+        *saved_cr4_out = 0U;
+    }
+}
+
+void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4)
+{
+    (void)saved_cr0;
+    (void)saved_cr4;
+}
+
 uint32_t pit_ticks(void)
 {
     return g_test_ticks;
@@ -131,6 +147,7 @@ __attribute__((noreturn)) void hal_halt(void)
     abort();
 }
 
+#ifndef TEST_SCHED_LINKED
 void sched(void)
 {
     for (uint32_t i = 1U; i < MAX_PROCS; i++) {
@@ -141,3 +158,4 @@ void sched(void)
         }
     }
 }
+#endif

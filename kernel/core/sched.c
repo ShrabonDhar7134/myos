@@ -50,6 +50,31 @@ void sched_set_keep_zombie(uint32_t slot, bool keep)
 }
 #endif
 
+#ifdef TEST_SCHED_SMASH
+static bool s_sched_smash_armed = false;
+static bool s_sched_smashed_once = false;
+
+void sched_arm_smash_test(void)
+{
+    s_sched_smash_armed = true;
+}
+
+static void smash_first_blocked_canary(void)
+{
+    if (!s_sched_smash_armed || s_sched_smashed_once) {
+        return;
+    }
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const victim = proc_slot(i);
+        if (victim->state == (uint32_t)PROC_BLOCKED) {
+            *(volatile uint32_t *)victim->kstack_base = 0xDEADBEEFU;
+            s_sched_smashed_once = true;
+            return;
+        }
+    }
+}
+#endif
+
 static void record_reaped_status(uint32_t pid, int status)
 {
     for (uint32_t i = 0U; i < MAX_PROCS; i++) {
@@ -143,6 +168,10 @@ static void proc_activate(struct pcb *p)
 void sched_run(void)
 {
     const uint32_t irq_flags = hal_irq_save();
+    uint32_t saved_cr0 = 0U;
+    uint32_t saved_cr4 = 0U;
+    hal_disable_fpu_simd(&saved_cr0, &saved_cr4);
+
     struct pcb *const kernel_pcb = proc_find(0U);
     if (kernel_pcb == NULL) {
         PANIC("kernel PCB (pid 0) missing");
@@ -174,6 +203,9 @@ void sched_run(void)
         }
 
         if (has_blocked_process(table)) {
+#ifdef TEST_SCHED_SMASH
+            smash_first_blocked_canary();
+#endif
             /*
              * ADR-022 (K3): sti sets IF after the next instruction (hlt),
              * avoiding any lost-wakeup race before halting. Immediately cli
@@ -189,6 +221,7 @@ void sched_run(void)
 
     g_sched_ctx = NULL;
     tss_set_kernel_stack(tss_kernel_stack_top());
+    hal_restore_fpu_simd(saved_cr0, saved_cr4);
     hal_irq_restore(irq_flags);
 }
 

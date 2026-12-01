@@ -29,4 +29,8 @@ user_img_\name\()_size:
 #include "user_embed_fpu.inc"
 #endif
 
+#ifdef TEST_SCHED_IMAGES
+#include "user_embed_sched.inc"
+#endif
+
 .section .note.GNU-stack,"",@progbits

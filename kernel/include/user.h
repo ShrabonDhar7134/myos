@@ -33,6 +33,10 @@ const struct user_image *user_statedemo_image(void);
 #ifdef TEST_USER_SUITE
 const struct user_image *user_evil_images(size_t *count_out);
 #endif
+#ifdef TEST_SCHED_IMAGES
+const struct user_image *user_yielder_image(void);
+const struct user_image *user_sleeper_image(void);
+#endif
 
 #endif /* __ASSEMBLER__ */
 
