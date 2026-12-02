@@ -13,6 +13,7 @@
 #include "arch/hal.h"
 #include "arch/x86/gdt.h"
 #include "arch/x86/swtch.h"
+#include "arch/x86/trapframe.h"
 #include "arch/x86/tss.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
@@ -33,6 +34,7 @@ struct cpu_ctx *g_sched_ctx = NULL;
 
 static struct pcb *s_running_user = NULL;
 static uint32_t s_last_slot = 0U;
+static volatile bool s_need_resched = false;
 static struct sched_exit_record s_reaped[MAX_PROCS];
 static uint32_t s_reaped_seq = 1U;
 
@@ -177,6 +179,9 @@ static void reap_kernel_zombies(void)
 
 static void proc_activate(struct pcb *p)
 {
+    /* Centralize per-dispatch quantum & pending-resched reset on every switch in. */
+    p->time_slice = SCHED_QUANTUM_TICKS;
+    s_need_resched = false;
     proc_set_current(p);
     gdt_set_user_base(proc_user_base(p));
     tss_set_kernel_stack((uint32_t)p->kstack_top);
@@ -196,6 +201,7 @@ void sched_run(void)
 
     const struct pcb *const table = proc_table_raw();
     s_last_slot = 0U;
+    s_need_resched = false;
 
     for (;;) {
         reap_kernel_zombies();
@@ -237,6 +243,7 @@ void sched_run(void)
     }
 
     g_sched_ctx = NULL;
+    s_need_resched = false;
     tss_set_kernel_stack(tss_kernel_stack_top());
     hal_restore_fpu_simd(saved_cr0, saved_cr4);
     hal_irq_restore(irq_flags);
@@ -258,4 +265,62 @@ void sched(void)
     }
 
     swtch(&p->ctx, g_sched_ctx);
+}
+
+void sched_request_resched(void)
+{
+    s_need_resched = true;
+}
+
+bool sched_resched_pending(void)
+{
+    return s_need_resched;
+}
+
+void sched_account_quantum_tick(const struct trapframe *tf)
+{
+    if ((tf == NULL) || ((tf->cs & 3U) != 3U)) {
+        return;
+    }
+
+    struct pcb *const cur = proc_current();
+    if ((cur == NULL) || (cur->pid == 0U) ||
+        (cur->state != (uint32_t)PROC_RUNNING)) {
+        return;
+    }
+
+    if (cur->time_slice > 0U) {
+        cur->time_slice--;
+    }
+    if (cur->time_slice == 0U) {
+        sched_request_resched();
+    }
+}
+
+void sched_maybe_preempt(const struct trapframe *tf)
+{
+    if ((tf == NULL) || ((tf->cs & 3U) != 3U)) {
+        return;
+    }
+    if (!s_need_resched) {
+        return;
+    }
+
+    /* Consume pending request immediately so it never stays stale across paths. */
+    s_need_resched = false;
+
+    struct pcb *const cur = proc_current();
+    if ((cur == NULL) || (cur->pid == 0U) ||
+        (cur->state != (uint32_t)PROC_RUNNING)) {
+        return;
+    }
+
+    if (sched_pick_next(proc_table_raw(), MAX_PROCS, s_last_slot) <= 0) {
+        /* Sole runnable user process: reload quantum without a wasted switch. */
+        cur->time_slice = SCHED_QUANTUM_TICKS;
+        return;
+    }
+
+    (void)proc_apply_event(cur, PROC_EV_PREEMPT);
+    sched();
 }

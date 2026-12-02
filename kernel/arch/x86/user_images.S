@@ -45,4 +45,8 @@ user_img_\name\()_size:
 #include "user_embed_wait.inc"
 #endif
 
+#ifdef TEST_PREEMPT_IMAGES
+#include "user_embed_preempt.inc"
+#endif
+
 .section .note.GNU-stack,"",@progbits

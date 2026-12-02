@@ -35,7 +35,9 @@ uint32_t g_test_ticks = 0U;
 uint8_t kernel_stack_bottom[16384] __attribute__((aligned(16)));
 uint8_t kernel_stack_top[1];
 
+#ifndef TEST_PIT_LINKED
 volatile uint32_t g_ticks = 0U;
+#endif
 
 void test_stubs_reset(void)
 {
@@ -140,10 +142,12 @@ void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4)
     (void)saved_cr4;
 }
 
+#ifndef TEST_PIT_LINKED
 uint32_t pit_ticks(void)
 {
     return g_test_ticks;
 }
+#endif
 
 __attribute__((noreturn)) void hal_halt(void)
 {

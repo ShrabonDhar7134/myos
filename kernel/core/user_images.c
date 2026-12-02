@@ -224,6 +224,48 @@ const struct user_image *user_waitdemo_image(void)
 
 #endif /* TEST_WAIT_IMAGES */
 
+#ifdef TEST_PREEMPT_IMAGES
+
+extern const uint8_t user_img_preempt_worker_data[];
+extern const uint32_t user_img_preempt_worker_size;
+extern const uint8_t user_img_preempt_mix_data[];
+extern const uint32_t user_img_preempt_mix_size;
+extern const uint8_t user_img_preempt_hog_data[];
+extern const uint32_t user_img_preempt_hog_size;
+
+static struct user_image s_preempt_worker_image;
+static struct user_image s_preempt_mix_image;
+static struct user_image s_preempt_hog_image;
+
+const struct user_image *user_preempt_worker_image(void)
+{
+    s_preempt_worker_image.data = user_img_preempt_worker_data;
+    s_preempt_worker_image.size = (size_t)user_img_preempt_worker_size;
+    s_preempt_worker_image.entry_offset = 0U;
+    s_preempt_worker_image.name = "preempt_worker";
+    return &s_preempt_worker_image;
+}
+
+const struct user_image *user_preempt_mix_image(void)
+{
+    s_preempt_mix_image.data = user_img_preempt_mix_data;
+    s_preempt_mix_image.size = (size_t)user_img_preempt_mix_size;
+    s_preempt_mix_image.entry_offset = 0U;
+    s_preempt_mix_image.name = "preempt_mix";
+    return &s_preempt_mix_image;
+}
+
+const struct user_image *user_preempt_hog_image(void)
+{
+    s_preempt_hog_image.data = user_img_preempt_hog_data;
+    s_preempt_hog_image.size = (size_t)user_img_preempt_hog_size;
+    s_preempt_hog_image.entry_offset = 0U;
+    s_preempt_hog_image.name = "preempt_hog";
+    return &s_preempt_hog_image;
+}
+
+#endif /* TEST_PREEMPT_IMAGES */
+
 #ifdef TEST_BUILD
 static const struct user_image *s_test_image_override = NULL;
 
@@ -268,6 +310,11 @@ static const struct user_image *user_image_lookup_raw(const char *name)
 #ifdef TEST_SCHED_IMAGES
         user_yielder_image,
         user_sleeper_image,
+#endif
+#ifdef TEST_PREEMPT_IMAGES
+        user_preempt_worker_image,
+        user_preempt_mix_image,
+        user_preempt_hog_image,
 #endif
     };
 

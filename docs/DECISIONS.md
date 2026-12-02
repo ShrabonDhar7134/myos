@@ -898,3 +898,37 @@ Context switching (`swtch()`) saves and restores only general-purpose integer ca
 - `user/tests/evil_fpu.S`, `user/tests/evil_sse.S`
 - `docs/THREAT_MODEL.md`
 
+---
+
+## ADR-025: User-Mode Deferred Timer Preemption at Interrupt Return (Experiment 9)
+
+## Status
+Accepted
+
+## Context
+Experiments 8a and 8b established cooperative context switching (`sched_run()` / `sched()` / `swtch()`) and full process lifecycle management (`fork()`, `exec()`, `wait()`/`waitpid()`). Under cooperative scheduling alone, a CPU-bound user process that never calls `yield()` or blocks can monopolize the CPU until the `USER_MAX_TICKS = 50U` watchdog kills it (`ADR-019`). Two kernel mechanisms in MyOS constrain how PIT IRQ0 preemption may be added:
+1. `dispatch_hardware_irq()` (`kernel/arch/x86/irq.c`) sends `pic_send_eoi(irq)` **after** the registered IRQ handler returns. Switching out directly inside `pit_irq_handler()` would either leave IRQ0 un-acknowledged in the 8259A PIC (freezing ticks while another process runs) or send a duplicate EOI when the interrupted process later resumes.
+2. `sched_run()` idles in `sti; hlt` with `proc_current()` equal to kernel PID `0` (`s_running_user == NULL`), and all shared kernel data (`proc_table`, child lists, VGA, serial, trace ring) relies on `IF=0` uniprocessor exclusion rather than spinlocks (`ADR-022`).
+
+## Decision
+Implement **Design C — Deferred Scheduling at Interrupt Return, Restricted to Ring 3**:
+- **User-mode-only preemption**: Quantum accounting (`sched_account_quantum_tick(tf)`) and deferred preemption (`sched_maybe_preempt(tf)`) act **only** when `(tf->cs & 3U) == 3U` (interrupt originated from Ring 3), `cur->pid != 0U`, and `cur->state == PROC_RUNNING`. Ring-0 execution and the kernel idle `sti; hlt` context are never preempted.
+- **Deferred scheduling & single PIC EOI**: `pit_irq_handler()` increments `g_ticks`, performs `proc_account_tick()`, `proc_wake_expired()`, and watchdog checks, then decrements `cur->time_slice` without calling `sched()`, raising a pending-reschedule flag when `time_slice` reaches `0U`. Normal return allows `dispatch_hardware_irq()` to send **one** `pic_send_eoi(PIT_IRQ)`. `isr_dispatch()` then invokes `sched_maybe_preempt(tf)` before returning through `isr_common_stub` / `isr_return` (`iret`).
+- **Three-tick quantum & lifecycle**: Define `SCHED_QUANTUM_TICKS = 3U` (~30 ms at 100 Hz). `proc_alloc()` initializes new/forked PCBs to `SCHED_QUANTUM_TICKS`, and `proc_activate()` centralizes reloading `time_slice = SCHED_QUANTUM_TICKS` and clearing the pending-reschedule flag on every dispatch (`ADMIT`, `PREEMPT`, `WAKE`). `fork()` leaves the parent's remaining quantum intact; `exec()` preserves the caller's remaining quantum; when a sole `RUNNING` process hits `time_slice == 0U` with no other `PROC_READY` process, `sched_maybe_preempt()` reloads `time_slice` in-place without a wasted `swtch()`.
+- **Equal-priority round-robin**: Dispatch order continues using slot-order round-robin (`ADR-023`); `pcb.priority` remains ignored (`0U`) in Experiment 9.
+- **Kernel non-preemptibility & `IF=0`**: Preserve `ADR-022` (`IF=0` across syscalls, exceptions, IRQs, and `swtch()`); no preemption counter or spinlocks are added.
+- **Watchdog compatibility**: Keep `USER_MAX_TICKS = 50U` cumulative CPU-tick enforcement and early EOI before `proc_exit_current(USER_STATUS_WATCHDOG)`.
+
+## Consequences
+### Positive
+- Fair, starvation-free CPU sharing among CPU-bound Ring-3 processes while preserving full GPR, segment, flag, and user-stack state across arbitrary preemption points.
+- Clean single-EOI ordering and strict adherence to `ADR-021`, `ADR-022`, `ADR-023`, and `check-sched-rules.sh` (`sched()` remains encapsulated inside `kernel/core/sched.c`).
+
+### Negative
+- Long-running kernel syscalls remain non-preemptible until a future preemptible-kernel or SMP phase.
+
+## References
+- `kernel/core/sched.c`, `kernel/core/sched.h`
+- `kernel/drivers/pit.c`, `kernel/arch/x86/irq.c`
+- `kernel/core/pcb.c`, `docs/EXP09-SCHEDULER.md`
+

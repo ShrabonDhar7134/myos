@@ -514,7 +514,7 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     p->created_tick = pit_ticks();
     p->cpu_ticks = 0U;
     p->priority = 0U;
-    p->time_slice = 0U;
+    p->time_slice = SCHED_QUANTUM_TICKS;
     p->wake_tick = 0U;
     p->wait_reason = (uint32_t)PROC_WAIT_NONE;
     p->wait_pid = 0;

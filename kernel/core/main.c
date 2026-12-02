@@ -2,6 +2,7 @@
 #include <myos/bootinfo.h>
 #include <myos/errno.h>
 #include <myos/syscall.h>
+#include <myos/usermode.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,7 +23,6 @@
 #include "pit.h"
 #include "uaccess.h"
 #include "user.h"
-
 #define KIB_SHIFT               10U
 #define HIGH_MEM_BASE           0x00100000ULL
 #define TEST_BSS_BYTES          65536U
@@ -395,6 +395,60 @@ void kmain(const struct myos_bootinfo *bootinfo)
 #elif defined(TEST_BUILD) && defined(TEST_WAIT_DEMO)
     const int wait_st = user_run(user_waitdemo_image());
     KASSERT(wait_st == 0);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_PREEMPT_DEMO)
+    const struct pcb *const w1 = proc_spawn_user(user_preempt_worker_image(), 0U);
+    const struct pcb *const w2 = proc_spawn_user(user_preempt_worker_image(), 0U);
+    KASSERT((w1 != NULL) && (w2 != NULL));
+    const uint32_t w1_pid = w1->pid;
+    const uint32_t w2_pid = w2->pid;
+    sched_run();
+    int st1 = -1;
+    int st2 = -1;
+    KASSERT(sched_take_exit_status(w1_pid, &st1) && (st1 == 0));
+    KASSERT(sched_take_exit_status(w2_pid, &st2) && (st2 == 0));
+    kprintf("State trace for pid %u:\n", (unsigned int)w1_pid);
+    proc_trace_dump_pid(w1_pid);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_PREEMPT_MIX)
+    const struct pcb *const slp = proc_spawn_user(user_sleeper_image(), 0U);
+    const struct pcb *const wrk = proc_spawn_user(user_preempt_worker_image(), 0U);
+    KASSERT((slp != NULL) && (wrk != NULL));
+    const uint32_t slp_pid = slp->pid;
+    const uint32_t wrk_pid = wrk->pid;
+    sched_run();
+    int st_slp = -1;
+    int st_wrk = -1;
+    KASSERT(sched_take_exit_status(slp_pid, &st_slp) && (st_slp == 0));
+    KASSERT(sched_take_exit_status(wrk_pid, &st_wrk) && (st_wrk == 0));
+    kprintf("exp09_mix: sleep_plus_worker ok\n");
+
+    const int idle_st = user_run(user_sleeper_image());
+    KASSERT(idle_st == 0);
+    kprintf("exp09_mix: idle_hlt ok\n");
+
+    const int mix_st = user_run(user_preempt_mix_image());
+    KASSERT(mix_st == 0);
+    kprintf("exp09_mix: fork_wait_exec ok\n");
+
+    const int hog_st = user_run(user_preempt_hog_image());
+    KASSERT(hog_st == USER_STATUS_WATCHDOG);
+    kprintf("exp09_mix: watchdog status=0x%x ok\n", (unsigned int)hog_st);
+
     proc_check_invariants();
     proc_dump();
     kprintf("Processes created: %u (next pid %u)\n",

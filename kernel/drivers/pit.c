@@ -14,6 +14,7 @@
 #include "arch/x86/irq.h"
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
+#include "core/sched.h"
 #include "kprintf.h"
 #include "pic.h"
 #include "user.h"
@@ -53,7 +54,9 @@ static void pit_irq_handler(const struct trapframe *tf)
         kprintf("USER KILLED: CPU time limit exceeded\n");
         proc_exit_current(USER_STATUS_WATCHDOG);
     }
-    /* Otherwise EOI is sent by dispatch_hardware_irq immediately after this returns. */
+
+    sched_account_quantum_tick(tf);
+    /* EOI is sent by dispatch_hardware_irq(); deferred preemption runs at isr_dispatch() exit. */
 }
 
 void pit_init(void)

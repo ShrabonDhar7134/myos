@@ -9,6 +9,7 @@
 
 #include "arch/x86/irq.h"
 #include "arch/x86/trapframe.h"
+#include "core/sched.h"
 #include "exception.h"
 #include "panic.h"
 #include "pic.h"
@@ -58,19 +59,15 @@ void isr_dispatch(struct trapframe *tf)
 
     if (tf->vector < EXCEPTION_COUNT) {
         exception_handler(tf);
-        return;
-    }
-
-    if ((tf->vector >= IRQ_BASE_VECTOR) &&
-        (tf->vector < (IRQ_BASE_VECTOR + IRQ_COUNT))) {
+    } else if ((tf->vector >= IRQ_BASE_VECTOR) &&
+               (tf->vector < (IRQ_BASE_VECTOR + IRQ_COUNT))) {
         dispatch_hardware_irq(tf, (uint8_t)(tf->vector - IRQ_BASE_VECTOR));
-        return;
-    }
-
-    if (tf->vector == SYSCALL_VECTOR) {
+    } else if (tf->vector == SYSCALL_VECTOR) {
         syscall_dispatch(tf);
-        return;
+    } else {
+        PANIC("Unhandled interrupt vector 0x%02x", tf->vector);
     }
 
-    PANIC("Unhandled interrupt vector 0x%02x", tf->vector);
+    /* Hardware IRQ EOI has already been sent; preempt only on Ring-3 return. */
+    sched_maybe_preempt(tf);
 }

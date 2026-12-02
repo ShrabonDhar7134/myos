@@ -66,6 +66,11 @@ const struct user_image *user_exec_target_image(void);
 #ifdef TEST_WAIT_IMAGES
 const struct user_image *user_waitdemo_image(void);
 #endif
+#ifdef TEST_PREEMPT_IMAGES
+const struct user_image *user_preempt_worker_image(void);
+const struct user_image *user_preempt_mix_image(void);
+const struct user_image *user_preempt_hog_image(void);
+#endif
 #ifdef TEST_BUILD
 void user_images_set_test_override(const struct user_image *img);
 #endif
