@@ -18,6 +18,7 @@
 #include "core/sched.h"
 #include "pit.h"
 #include "uaccess.h"
+#include "user.h"
 #include <myos/errno.h>
 #include <myos/procinfo.h>
 #include <myos/procstate.h>
@@ -214,6 +215,18 @@ static int32_t sys_sleep_handler(const struct syscall_ctx *ctx,
     return 0;
 }
 
+static int32_t sys_fork_handler(const struct syscall_ctx *ctx,
+                                const struct syscall_args *args)
+{
+    (void)args;
+    const struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (ctx->tf == NULL) ||
+        (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        return -EPERM;
+    }
+    return proc_fork_current(ctx->tf);
+}
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_INVALID]  = {NULL, 0U, "invalid"},
     [SYS_WRITE]    = {sys_write_handler, 3U, "write"},
@@ -223,7 +236,8 @@ static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_GETPPID]  = {sys_getppid_handler, 0U, "getppid"},
     [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"},
     [SYS_SLEEP]    = {sys_sleep_handler, 1U, "sleep"},
-    [SYS_YIELD]    = {sys_yield_handler, 0U, "yield"}
+    [SYS_YIELD]    = {sys_yield_handler, 0U, "yield"},
+    [SYS_FORK]     = {sys_fork_handler, 0U, "fork"}
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)
@@ -250,7 +264,8 @@ void syscall_dispatch(struct trapframe *tf)
     }
 
     const struct syscall_ctx ctx = {
-        .from_user = ((tf->cs & 3U) == 3U)
+        .from_user = ((tf->cs & 3U) == 3U),
+        .tf = tf
     };
     const struct syscall_args args = {
         .arg = {tf->ebx, tf->ecx, tf->edx, tf->esi, tf->edi, tf->ebp}

@@ -61,8 +61,12 @@ int main(void)
     assert(strcmp(name, "sleep") == 0);
     assert(nargs == 1U);
 
-    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(syscall_lookup_test(SYS_YIELD, &name, &nargs) == 0);
     assert(strcmp(name, "yield") == 0);
+    assert(nargs == 0U);
+
+    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(strcmp(name, "fork") == 0);
     assert(nargs == 0U);
 
     assert(syscall_lookup_test(SYS_MAX, &name, &nargs) == -ENOSYS);
@@ -129,6 +133,10 @@ int main(void)
     assert((int32_t)tf.eax == -EPERM);
 
     tf.eax = SYS_YIELD;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EPERM);
+
+    tf.eax = SYS_FORK;
     syscall_dispatch(&tf);
     assert((int32_t)tf.eax == -EPERM);
 

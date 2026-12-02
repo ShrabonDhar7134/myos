@@ -142,3 +142,33 @@ const struct user_image *user_sleeper_image(void)
 }
 
 #endif /* TEST_SCHED_IMAGES */
+
+#ifdef TEST_FORK_IMAGES
+
+extern const uint8_t user_img_forkdemo_data[];
+extern const uint32_t user_img_forkdemo_size;
+extern const uint8_t user_img_fork_stress_data[];
+extern const uint32_t user_img_fork_stress_size;
+
+static struct user_image s_forkdemo_image;
+static struct user_image s_fork_stress_image;
+
+const struct user_image *user_forkdemo_image(void)
+{
+    s_forkdemo_image.data = user_img_forkdemo_data;
+    s_forkdemo_image.size = (size_t)user_img_forkdemo_size;
+    s_forkdemo_image.entry_offset = 0U;
+    s_forkdemo_image.name = "forkdemo";
+    return &s_forkdemo_image;
+}
+
+const struct user_image *user_fork_stress_image(void)
+{
+    s_fork_stress_image.data = user_img_fork_stress_data;
+    s_fork_stress_image.size = (size_t)user_img_fork_stress_size;
+    s_fork_stress_image.entry_offset = 0U;
+    s_fork_stress_image.name = "fork_stress";
+    return &s_fork_stress_image;
+}
+
+#endif /* TEST_FORK_IMAGES */

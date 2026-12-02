@@ -26,7 +26,8 @@
 #define SYS_PROCINFO    6U  /* int sys_procinfo(pid_t pid, struct proc_info *buf, size_t len) */
 #define SYS_SLEEP       7U  /* int sys_sleep(uint32_t ticks) */
 #define SYS_YIELD       8U  /* int sys_yield(void) */
-#define SYS_MAX         9U  /* Upper bound (exclusive) of syscall table */
+#define SYS_FORK        9U  /* pid_t sys_fork(void) */
+#define SYS_MAX         10U /* Upper bound (exclusive) of syscall table */
 
 #define MAX_WRITE_LEN   4096U
 #define MAX_SLEEP_TICKS 1000U

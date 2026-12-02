@@ -90,6 +90,11 @@ int sys_yield(void)
     return (int)syscall0(SYS_YIELD);
 }
 
+pid_t sys_fork(void)
+{
+    return (pid_t)syscall0(SYS_FORK);
+}
+
 size_t user_strlen(const char *s)
 {
     size_t n = 0U;

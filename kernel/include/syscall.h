@@ -11,6 +11,7 @@
 
 struct syscall_ctx {
     bool from_user;
+    struct trapframe *tf;
 };
 
 void syscall_dispatch(struct trapframe *tf);

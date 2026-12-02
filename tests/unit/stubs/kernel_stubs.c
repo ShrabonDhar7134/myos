@@ -4,12 +4,15 @@
 
 #include "kernel_stubs.h"
 #include "arch/hal.h"
+#include "arch/x86/trapframe.h"
 #include "core/pcb.h"
 #include "core/procevent.h"
 #include "core/sched.h"
 #include "kprintf.h"
 #include "panic.h"
 #include "pit.h"
+#include "user.h"
+#include <myos/errno.h>
 #include <myos/procstate.h>
 
 #include <setjmp.h>
@@ -157,5 +160,13 @@ void sched(void)
             return;
         }
     }
+}
+#endif
+
+#ifndef TEST_FORK_LINKED
+int32_t proc_fork_current(const struct trapframe *parent_tf)
+{
+    (void)parent_tf;
+    return -ENOSYS;
 }
 #endif

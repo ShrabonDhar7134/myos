@@ -36,12 +36,25 @@ static bool user_image_valid(const struct user_image *img)
     return true;
 }
 
-static void fabricate_user_kstack(struct pcb *pcb)
+static struct trapframe *init_user_kstack_frame(struct pcb *pcb)
 {
     const uintptr_t tf_addr = pcb->kstack_top - sizeof(struct trapframe);
     const uintptr_t ctx_addr = tf_addr - sizeof(struct cpu_ctx);
     struct trapframe *const tf = (struct trapframe *)tf_addr;
     struct cpu_ctx *const ctx = (struct cpu_ctx *)ctx_addr;
+
+    ctx->edi = 0U;
+    ctx->esi = 0U;
+    ctx->ebx = 0U;
+    ctx->ebp = 0U;
+    ctx->eip = (uint32_t)(uintptr_t)proc_first_entry;
+    pcb->ctx = ctx;
+    return tf;
+}
+
+static void fabricate_user_kstack(struct pcb *pcb)
+{
+    struct trapframe *const tf = init_user_kstack_frame(pcb);
 
     (void)kmemset(tf, (struct kmem_fill){.byte = 0U, .len = sizeof(*tf)});
     tf->gs = (uint32_t)USER_DS;
@@ -53,13 +66,6 @@ static void fabricate_user_kstack(struct pcb *pcb)
     tf->eflags = (uint32_t)USER_INITIAL_EFLAGS;
     tf->useresp = pcb->aspace.initial_user_esp;
     tf->ss = (uint32_t)USER_DS;
-
-    ctx->edi = 0U;
-    ctx->esi = 0U;
-    ctx->ebx = 0U;
-    ctx->ebp = 0U;
-    ctx->eip = (uint32_t)(uintptr_t)proc_first_entry;
-    pcb->ctx = ctx;
 }
 
 struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
@@ -101,6 +107,56 @@ struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
     (void)proc_apply_event(pcb, PROC_EV_ADMIT);
     hal_irq_restore(irq_flags);
     return pcb;
+}
+
+int32_t proc_fork_impl(const struct trapframe *parent_tf,
+                       void *dst_mem, const void *src_mem, size_t mem_bytes,
+                       struct pcb **child_out)
+{
+    if (parent_tf == NULL) {
+        return -EINVAL;
+    }
+
+    const uint32_t irq_flags = hal_irq_save();
+    const struct pcb *const parent = proc_current();
+    if ((parent == NULL) || (parent->pid == 0U) ||
+        (parent->state != (uint32_t)PROC_RUNNING)) {
+        hal_irq_restore(irq_flags);
+        return -EPERM;
+    }
+
+    struct pcb *const child = proc_alloc(parent->name, parent->pid);
+    if (child == NULL) {
+        hal_irq_restore(irq_flags);
+        return -ENOMEM;
+    }
+
+    child->aspace.entry_offset = parent->aspace.entry_offset;
+    child->aspace.initial_user_esp = parent->aspace.initial_user_esp;
+
+    void *const dst = (dst_mem != NULL) ? dst_mem : (void *)(uintptr_t)proc_user_base(child);
+    const void *const src = (src_mem != NULL) ? src_mem : (const void *)(uintptr_t)proc_user_base(parent);
+    if (kmemcpy_checked(dst, mem_bytes, src, mem_bytes) != KSAFE_OK) {
+        proc_free(child);
+        hal_irq_restore(irq_flags);
+        return -EINVAL;
+    }
+
+    struct trapframe *const child_tf = init_user_kstack_frame(child);
+    (void)kmemcpy_checked(child_tf, sizeof(*child_tf), parent_tf, sizeof(*child_tf));
+    child_tf->eax = 0U;
+
+    (void)proc_apply_event(child, PROC_EV_ADMIT);
+    if (child_out != NULL) {
+        *child_out = child;
+    }
+    hal_irq_restore(irq_flags);
+    return (int32_t)child->pid;
+}
+
+int32_t proc_fork_current(const struct trapframe *parent_tf)
+{
+    return proc_fork_impl(parent_tf, NULL, NULL, USER_SIZE, NULL);
 }
 
 static int user_run_internal(const struct user_image *img, struct pcb **keep_zombie_out)

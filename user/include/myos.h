@@ -24,6 +24,7 @@ __attribute__((noreturn)) void sys_exit(int status);
 int sys_procinfo(pid_t pid, struct proc_info *buf, size_t buf_len);
 int sys_sleep(uint32_t ticks);
 int sys_yield(void);
+pid_t sys_fork(void);
 
 size_t user_strlen(const char *s);
 size_t user_utoa_dec(uint32_t val, char *buf, size_t buf_size);

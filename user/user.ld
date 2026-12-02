@@ -18,11 +18,11 @@ SECTIONS
         *(.text .text.*)
     }
 
-    .rodata ALIGN(16) : {
+    .rodata ALIGN(4096) : {
         *(.rodata .rodata.*)
     }
 
-    .data ALIGN(16) : {
+    .data ALIGN(4096) : {
         *(.data .data.*)
     }
 

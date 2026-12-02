@@ -24,6 +24,7 @@
 
 struct sched_exit_record {
     uint32_t pid;
+    uint32_t seq;
     int status;
     bool valid;
 };
@@ -33,6 +34,7 @@ struct cpu_ctx *g_sched_ctx = NULL;
 static struct pcb *s_running_user = NULL;
 static uint32_t s_last_slot = 0U;
 static struct sched_exit_record s_reaped[MAX_PROCS];
+static uint32_t s_reaped_seq = 1U;
 
 #ifdef TEST_USER_SUITE
 static uint32_t s_keep_zombie_mask = 0U;
@@ -77,8 +79,10 @@ static void smash_first_blocked_canary(void)
 
 static void record_reaped_status(uint32_t pid, int status)
 {
+    const uint32_t seq = s_reaped_seq++;
     for (uint32_t i = 0U; i < MAX_PROCS; i++) {
         if (s_reaped[i].valid && (s_reaped[i].pid == pid)) {
+            s_reaped[i].seq = seq;
             s_reaped[i].status = status;
             return;
         }
@@ -86,15 +90,23 @@ static void record_reaped_status(uint32_t pid, int status)
     for (uint32_t i = 0U; i < MAX_PROCS; i++) {
         if (!s_reaped[i].valid) {
             s_reaped[i].pid = pid;
+            s_reaped[i].seq = seq;
             s_reaped[i].status = status;
             s_reaped[i].valid = true;
             return;
         }
     }
-    /* Evict slot 0 if full (more than MAX_PROCS exits without lookup). */
-    s_reaped[0].pid = pid;
-    s_reaped[0].status = status;
-    s_reaped[0].valid = true;
+    /* Evict the oldest uncollected entry if > MAX_PROCS exits occur without lookup. */
+    uint32_t oldest_idx = 0U;
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        if ((int32_t)(s_reaped[i].seq - s_reaped[oldest_idx].seq) < 0) {
+            oldest_idx = i;
+        }
+    }
+    s_reaped[oldest_idx].pid = pid;
+    s_reaped[oldest_idx].seq = seq;
+    s_reaped[oldest_idx].status = status;
+    s_reaped[oldest_idx].valid = true;
 }
 
 bool sched_take_exit_status(uint32_t pid, int *status_out)
@@ -144,18 +156,23 @@ static bool has_blocked_process(const struct pcb *table)
 
 static void reap_kernel_zombies(void)
 {
-    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
-        struct pcb *const p = proc_slot(i);
-        if ((p->state == (uint32_t)PROC_ZOMBIE) && (p->ppid == 0U)) {
-            record_reaped_status(p->pid, p->exit_status);
+    bool reaped_any = false;
+    do {
+        reaped_any = false;
+        for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+            struct pcb *const p = proc_slot(i);
+            if ((p->state == (uint32_t)PROC_ZOMBIE) && (p->ppid == 0U)) {
+                record_reaped_status(p->pid, p->exit_status);
 #ifdef TEST_USER_SUITE
-            if ((s_keep_zombie_mask & (1U << i)) != 0U) {
-                continue;
-            }
+                if ((s_keep_zombie_mask & (1U << i)) != 0U) {
+                    continue;
+                }
 #endif
-            proc_free(p);
+                proc_free(p);
+                reaped_any = true;
+            }
         }
-    }
+    } while (reaped_any);
 }
 
 static void proc_activate(struct pcb *p)

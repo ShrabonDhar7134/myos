@@ -344,6 +344,34 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("Kernel halted.\n");
     ktest_exit(0x10U);
     hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_FORK_DEMO)
+    const int demo_st = user_run(user_forkdemo_image());
+    KASSERT(demo_st == 0);
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_FORK_STRESS)
+    const int stress_st = user_run(user_fork_stress_image());
+    KASSERT(stress_st == 0);
+    for (uint32_t cyc = 0U; cyc < 20U; cyc++) {
+        console_set_quiet(true);
+        const int cyc_st = user_run(user_forkdemo_image());
+        console_set_quiet(false);
+        KASSERT(cyc_st == 0);
+    }
+    kprintf("fork_stress: cycles=20 ok\n");
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
 #else
     kprintf("User mode: entering ring 3\n");
     const int hello_status = user_run(user_hello_image());
