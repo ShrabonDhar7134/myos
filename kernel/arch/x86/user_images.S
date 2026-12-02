@@ -37,4 +37,12 @@ user_img_\name\()_size:
 #include "user_embed_fork.inc"
 #endif
 
+#ifdef TEST_EXEC_IMAGES
+#include "user_embed_exec.inc"
+#endif
+
+#ifdef TEST_WAIT_IMAGES
+#include "user_embed_wait.inc"
+#endif
+
 .section .note.GNU-stack,"",@progbits

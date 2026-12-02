@@ -8,6 +8,7 @@
 
 #include <myos/procinfo.h>
 #include <myos/types.h>
+#include <myos/usermode.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -25,6 +26,11 @@ int sys_procinfo(pid_t pid, struct proc_info *buf, size_t buf_len);
 int sys_sleep(uint32_t ticks);
 int sys_yield(void);
 pid_t sys_fork(void);
+int sys_exec(const char *program_name);
+int exec(const char *program_name);
+pid_t sys_waitpid(pid_t pid, int *status, int options);
+pid_t waitpid(pid_t pid, int *status, int options);
+pid_t wait(int *status);
 
 size_t user_strlen(const char *s);
 size_t user_utoa_dec(uint32_t val, char *buf, size_t buf_size);

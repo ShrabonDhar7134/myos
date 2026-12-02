@@ -372,6 +372,37 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("Kernel halted.\n");
     ktest_exit(0x10U);
     hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_EXEC_DEMO)
+    static const uint8_t s_bad_exec_stub[64] = {0x90U};
+    const struct user_image bad_oversize_img = {
+        .data = s_bad_exec_stub,
+        .size = USER_MAX_IMAGE + 1U,
+        .entry_offset = 0U,
+        .name = "bad_oversize"
+    };
+    user_images_set_test_override(&bad_oversize_img);
+    const int exec_st = user_run(user_execdemo_image());
+    user_images_set_test_override(NULL);
+    KASSERT(exec_st == 0);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_WAIT_DEMO)
+    const int wait_st = user_run(user_waitdemo_image());
+    KASSERT(wait_st == 0);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
 #else
     kprintf("User mode: entering ring 3\n");
     const int hello_status = user_run(user_hello_image());

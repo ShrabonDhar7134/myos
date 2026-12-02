@@ -23,7 +23,8 @@
 enum proc_wait_reason {
     PROC_WAIT_NONE           = 0U,
     PROC_WAIT_SLEEP          = 1U,
-    PROC_WAIT_CHILD_RESERVED = 2U
+    PROC_WAIT_CHILD          = 2U,
+    PROC_WAIT_CHILD_RESERVED = PROC_WAIT_CHILD
 };
 
 /*
@@ -88,7 +89,9 @@ _Static_assert(sizeof(struct proc_trace_entry) == 20, "struct proc_trace_entry m
 
 void proc_init(void);
 struct pcb *proc_alloc(const char *name, uint32_t ppid);
+void proc_set_name(struct pcb *p, const char *name);
 void proc_free(struct pcb *p);
+void proc_wait_block(struct pcb *p, int32_t target_pid);
 __attribute__((noreturn)) void proc_exit_current(int status);
 
 int proc_apply_event(struct pcb *p, enum proc_event ev);
@@ -115,6 +118,7 @@ uint32_t proc_next_pid(void);
 
 #ifdef TEST_BUILD
 void proc_test_force_state(struct pcb *p, enum proc_state state);
+void proc_test_set_next_pid(uint32_t next_pid);
 #endif
 
 #endif /* MYOS_CORE_PCB_H */

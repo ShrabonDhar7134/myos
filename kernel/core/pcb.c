@@ -154,7 +154,12 @@ static void unlink_child(struct pcb *child)
 static void reparent_children_to_kernel(struct pcb *p)
 {
     struct pcb *const kernel = &proc_table[0];
+    uint32_t steps = 0U;
     while (p->first_child != PROC_NO_IDX) {
+        if (steps >= MAX_PROCS) {
+            PANIC("PCB child list cycle during reparent (pid %u)",
+                  (unsigned int)p->pid);
+        }
         const int32_t cidx = p->first_child;
         if ((cidx <= 0) || (cidx >= (int32_t)MAX_PROCS)) {
             PANIC("PCB child index out of range (%d)", (int)cidx);
@@ -165,6 +170,7 @@ static void reparent_children_to_kernel(struct pcb *p)
         child->next_sibling = PROC_NO_IDX;
         child->ppid = 0U;
         link_child(kernel, child);
+        steps++;
     }
 }
 
@@ -284,9 +290,14 @@ void proc_check_invariants(void)
                 PANIC("invariant I3 violated: SLEEP pid %u has wake_tick 0",
                       (unsigned int)p->pid);
             }
-        } else if (p->wait_reason != (uint32_t)PROC_WAIT_NONE) {
-            PANIC("invariant I3 violated: non-BLOCKED pid %u has wait_reason %u",
-                  (unsigned int)p->pid, (unsigned int)p->wait_reason);
+            if ((p->wait_reason == (uint32_t)PROC_WAIT_CHILD) &&
+                (p->wait_pid != -1) && (p->wait_pid <= 0)) {
+                PANIC("invariant I3 violated: WAIT_CHILD pid %u has invalid wait_pid %d",
+                      (unsigned int)p->pid, (int)p->wait_pid);
+            }
+        } else if ((p->wait_reason != (uint32_t)PROC_WAIT_NONE) || (p->wait_pid != 0)) {
+            PANIC("invariant I3 violated: non-BLOCKED pid %u has wait_reason %u wait_pid %d",
+                  (unsigned int)p->pid, (unsigned int)p->wait_reason, (int)p->wait_pid);
         }
 
         if ((p->parent < 0) || (p->parent >= (int32_t)MAX_PROCS) ||
@@ -299,7 +310,7 @@ void proc_check_invariants(void)
     }
 }
 
-int proc_apply_event(struct pcb *p, enum proc_event ev)
+static int proc_apply_event_one(struct pcb *p, enum proc_event ev)
 {
     if (!s_proc_initialized) {
         PANIC("proc_apply_event before proc_init");
@@ -363,6 +374,7 @@ int proc_apply_event(struct pcb *p, enum proc_event ev)
         if ((from == (uint32_t)PROC_BLOCKED) && (to != (uint32_t)PROC_BLOCKED)) {
             p->wait_reason = (uint32_t)PROC_WAIT_NONE;
             p->wake_tick = 0U;
+            p->wait_pid = 0;
         }
         if ((from == (uint32_t)PROC_RUNNING) && (to != (uint32_t)PROC_RUNNING)) {
             if ((int32_t)p->slot == s_current_slot) {
@@ -373,10 +385,35 @@ int proc_apply_event(struct pcb *p, enum proc_event ev)
             s_current_slot = (int32_t)p->slot;
         }
         p->state = to;
+        if (to == (uint32_t)PROC_ZOMBIE) {
+            reparent_children_to_kernel(p);
+        }
     }
 
     record_trace(pid, from, to, ev_u);
     proc_check_invariants();
+    return next;
+}
+
+static void wake_waiting_parent(const struct pcb *child)
+{
+    if ((child->parent <= 0) || (child->parent >= (int32_t)MAX_PROCS)) {
+        return;
+    }
+    struct pcb *const parent = &proc_table[child->parent];
+    if ((parent->state == (uint32_t)PROC_BLOCKED) &&
+        (parent->wait_reason == (uint32_t)PROC_WAIT_CHILD) &&
+        ((parent->wait_pid == -1) || (parent->wait_pid == (int32_t)child->pid))) {
+        (void)proc_apply_event_one(parent, PROC_EV_WAKE);
+    }
+}
+
+int proc_apply_event(struct pcb *p, enum proc_event ev)
+{
+    const int next = proc_apply_event_one(p, ev);
+    if (next == (int)PROC_ZOMBIE) {
+        wake_waiting_parent(p);
+    }
     return next;
 }
 
@@ -426,8 +463,8 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     if (name == NULL) {
         return NULL;
     }
-    /* Never wrap the 32-bit PID counter past UINT32_MAX (0 is reserved for kernel). */
-    if (s_next_pid == 0U) {
+    /* Never exceed INT32_MAX (signed pid_t ABI) or wrap past UINT32_MAX (0 = kernel). */
+    if ((s_next_pid == 0U) || (s_next_pid > (uint32_t)INT32_MAX)) {
         return NULL;
     }
 
@@ -451,7 +488,7 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     }
 
     const uint32_t pid = s_next_pid;
-    s_next_pid = (s_next_pid == UINT32_MAX) ? 0U : (s_next_pid + 1U);
+    s_next_pid = (s_next_pid >= (uint32_t)INT32_MAX) ? 0U : (s_next_pid + 1U);
     s_created_count++;
 
     struct pcb *const p = &proc_table[free_slot];
@@ -490,6 +527,14 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     return p;
 }
 
+void proc_set_name(struct pcb *p, const char *name)
+{
+    pcb_validate(p);
+    if (name != NULL) {
+        copy_name_padded(p->name, name);
+    }
+}
+
 void proc_free(struct pcb *p)
 {
     pcb_validate(p);
@@ -509,6 +554,15 @@ void proc_free(struct pcb *p)
     }
 
     (void)proc_apply_event(p, ev);
+}
+
+void proc_wait_block(struct pcb *p, int32_t target_pid)
+{
+    pcb_validate(p);
+    p->wait_reason = (uint32_t)PROC_WAIT_CHILD;
+    p->wait_pid = target_pid;
+    (void)proc_apply_event(p, PROC_EV_BLOCK);
+    sched();
 }
 
 __attribute__((noreturn)) void proc_exit_current(int status)
@@ -724,5 +778,13 @@ void proc_test_force_state(struct pcb *p, enum proc_state state)
         PANIC("proc_test_force_state invalid pcb");
     }
     p->state = (uint32_t)state;
+}
+
+void proc_test_set_next_pid(uint32_t next_pid)
+{
+    if (!s_proc_initialized) {
+        PANIC("proc_test_set_next_pid before proc_init");
+    }
+    s_next_pid = next_pid;
 }
 #endif

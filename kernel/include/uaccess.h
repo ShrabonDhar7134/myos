@@ -27,6 +27,8 @@ int uaccess_translate(const struct uspace *space, uintptr_t addr, size_t len,
                       uintptr_t *linear);
 int32_t copy_from_user(const struct uspace *space, void *dst, size_t dst_size,
                        uintptr_t user_src, size_t n);
+int32_t copy_str_from_user(const struct uspace *space, char *dst, size_t dst_size,
+                           uintptr_t user_src, size_t *len_out);
 int32_t copy_to_user(const struct uspace *space, uintptr_t user_dst,
                      const void *src, size_t n);
 

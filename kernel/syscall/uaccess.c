@@ -85,6 +85,37 @@ int32_t copy_from_user(const struct uspace *space, void *dst, size_t dst_size,
     return 0;
 }
 
+int32_t copy_str_from_user(const struct uspace *space, char *dst, size_t dst_size,
+                           uintptr_t user_src, size_t *len_out)
+{
+    if ((dst == NULL) || (dst_size == 0U)) {
+        return -EINVAL;
+    }
+
+    for (size_t i = 0U; i < dst_size; i++) {
+        uintptr_t byte_addr = 0U;
+        uintptr_t linear = 0U;
+
+        if (ksafe_add_uptr(user_src, i, &byte_addr) ||
+            (uaccess_translate(space, byte_addr, 1U, &linear) != 0)) {
+            dst[0] = '\0';
+            return -EFAULT;
+        }
+
+        const char ch = *(const char *)linear;
+        dst[i] = ch;
+        if (ch == '\0') {
+            if (len_out != NULL) {
+                *len_out = i;
+            }
+            return 0;
+        }
+    }
+
+    dst[0] = '\0';
+    return -EINVAL;
+}
+
 int32_t copy_to_user(const struct uspace *space, uintptr_t user_dst,
                      const void *src, size_t n)
 {

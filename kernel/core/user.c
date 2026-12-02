@@ -16,14 +16,19 @@
 #include "ksafe.h"
 #include "kstring.h"
 #include "panic.h"
+#include "uaccess.h"
 #include <myos/errno.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-static bool user_image_valid(const struct user_image *img)
+bool user_image_valid(const struct user_image *img)
 {
+    uintptr_t src_end = 0U;
+    size_t img_end = 0U;
+    uint32_t entry_eip = 0U;
+
     if ((img == NULL) || (img->data == NULL)) {
         return false;
     }
@@ -33,7 +38,31 @@ static bool user_image_valid(const struct user_image *img)
     if (img->entry_offset >= img->size) {
         return false;
     }
+    if (ksafe_add_uptr((uintptr_t)img->data, img->size, &src_end)) {
+        return false;
+    }
+    if (ksafe_add_size((size_t)USER_CODE_OFFSET, img->size, &img_end) ||
+        (img_end > (size_t)USER_SIZE)) {
+        return false;
+    }
+    if (ksafe_add_u32(USER_CODE_OFFSET, img->entry_offset, &entry_eip) ||
+        (entry_eip >= USER_SIZE)) {
+        return false;
+    }
     return true;
+}
+
+static bool regions_overlap(uintptr_t a_start, size_t a_len,
+                            uintptr_t b_start, size_t b_len)
+{
+    uintptr_t a_end = 0U;
+    uintptr_t b_end = 0U;
+
+    if (ksafe_add_uptr(a_start, a_len, &a_end) ||
+        ksafe_add_uptr(b_start, b_len, &b_end)) {
+        return true;
+    }
+    return (a_start < b_end) && (b_start < a_end);
 }
 
 static struct trapframe *init_user_kstack_frame(struct pcb *pcb)
@@ -52,20 +81,68 @@ static struct trapframe *init_user_kstack_frame(struct pcb *pcb)
     return tf;
 }
 
-static void fabricate_user_kstack(struct pcb *pcb)
+static void init_user_trapframe(struct trapframe *tf, uint32_t entry_eip, uint32_t user_esp)
 {
-    struct trapframe *const tf = init_user_kstack_frame(pcb);
-
     (void)kmemset(tf, (struct kmem_fill){.byte = 0U, .len = sizeof(*tf)});
     tf->gs = (uint32_t)USER_DS;
     tf->fs = (uint32_t)USER_DS;
     tf->es = (uint32_t)USER_DS;
     tf->ds = (uint32_t)USER_DS;
-    tf->eip = pcb->aspace.entry_offset;
+    tf->eip = entry_eip;
     tf->cs = (uint32_t)USER_CS;
     tf->eflags = (uint32_t)USER_INITIAL_EFLAGS;
-    tf->useresp = pcb->aspace.initial_user_esp;
+    tf->useresp = user_esp;
     tf->ss = (uint32_t)USER_DS;
+}
+
+static void fabricate_user_kstack(struct pcb *pcb)
+{
+    struct trapframe *const tf = init_user_kstack_frame(pcb);
+    init_user_trapframe(tf, pcb->aspace.entry_offset, pcb->aspace.initial_user_esp);
+}
+
+int32_t proc_load_user_image(struct pcb *pcb, const struct user_image *img,
+                             void *dst_mem, size_t dst_bytes)
+{
+    if ((pcb == NULL) || (pcb->magic != PCB_MAGIC) ||
+        (pcb->pid == 0U) || (pcb->slot == 0U) || (pcb->slot >= MAX_PROCS)) {
+        return -EINVAL;
+    }
+    if (!user_image_valid(img)) {
+        return -EINVAL;
+    }
+
+    void *const dst = (dst_mem != NULL) ? dst_mem : (void *)(uintptr_t)proc_user_base(pcb);
+    const size_t slot_size = (dst_mem != NULL) ? dst_bytes : (size_t)USER_SIZE;
+    size_t avail = 0U;
+    uint32_t entry_eip = 0U;
+
+    if ((dst == NULL) || ksafe_sub_size(slot_size, (size_t)USER_CODE_OFFSET, &avail) ||
+        (img->size > avail)) {
+        return -EINVAL;
+    }
+    if (ksafe_add_u32(USER_CODE_OFFSET, img->entry_offset, &entry_eip) ||
+        ((size_t)entry_eip >= slot_size)) {
+        return -EINVAL;
+    }
+    if (regions_overlap((uintptr_t)dst, slot_size,
+                        (uintptr_t)img->data, img->size)) {
+        return -EINVAL;
+    }
+
+    /*
+     * Validation is complete above; zero the 1 MiB slot (preserving the
+     * [0, USER_CODE_OFFSET) null-guard page) and load the replacement image.
+     */
+    (void)kmemset(dst, (struct kmem_fill){.byte = 0U, .len = slot_size});
+    uint8_t *const code_dst = (uint8_t *)dst + USER_CODE_OFFSET;
+    if (kmemcpy_checked(code_dst, avail, img->data, img->size) != KSAFE_OK) {
+        return -EINVAL;
+    }
+
+    pcb->aspace.entry_offset = entry_eip;
+    pcb->aspace.initial_user_esp = USER_STACK_TOP;
+    return 0;
 }
 
 struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
@@ -82,22 +159,7 @@ struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
         return NULL;
     }
 
-    const uint32_t slot_base = proc_user_base(pcb);
-    pcb->aspace.entry_offset = USER_CODE_OFFSET + img->entry_offset;
-    pcb->aspace.initial_user_esp = USER_STACK_TOP;
-
-    /*
-     * Zero ONLY this process's 1 MiB slot before copying the image:
-     *   1. Prevents data/stack remnants from prior runs from leaking.
-     *   2. Keeps sibling/zombie process slots completely untouched.
-     *   3. Leaves the null-guard page [0, USER_CODE_OFFSET) zeroed.
-     */
-    (void)kmemset((void *)(uintptr_t)slot_base,
-                  (struct kmem_fill){.byte = 0U, .len = USER_SIZE});
-
-    if (kmemcpy_checked((void *)(uintptr_t)(slot_base + USER_CODE_OFFSET),
-                        USER_SIZE - USER_CODE_OFFSET,
-                        img->data, img->size) != KSAFE_OK) {
+    if (proc_load_user_image(pcb, img, NULL, USER_SIZE) != 0) {
         proc_free(pcb);
         hal_irq_restore(irq_flags);
         return NULL;
@@ -157,6 +219,168 @@ int32_t proc_fork_impl(const struct trapframe *parent_tf,
 int32_t proc_fork_current(const struct trapframe *parent_tf)
 {
     return proc_fork_impl(parent_tf, NULL, NULL, USER_SIZE, NULL);
+}
+
+int32_t proc_exec_impl(struct trapframe *tf, const struct user_image *img,
+                       void *dst_mem, size_t dst_bytes)
+{
+    if (tf == NULL) {
+        return -EINVAL;
+    }
+    if ((tf->cs & 3U) != 3U) {
+        return -EPERM;
+    }
+    if (!user_image_valid(img)) {
+        return -EINVAL;
+    }
+
+    const uint32_t irq_flags = hal_irq_save();
+    struct pcb *const cur = proc_current();
+    if ((cur == NULL) || (cur->magic != PCB_MAGIC) ||
+        (cur->pid == 0U) || (cur->slot == 0U) ||
+        (cur->state != (uint32_t)PROC_RUNNING)) {
+        hal_irq_restore(irq_flags);
+        return -EPERM;
+    }
+
+    const int32_t rc = proc_load_user_image(cur, img, dst_mem, dst_bytes);
+    if (rc != 0) {
+        hal_irq_restore(irq_flags);
+        return rc;
+    }
+
+    proc_set_name(cur, (img->name != NULL) ? img->name : "user");
+    init_user_trapframe(tf, cur->aspace.entry_offset, cur->aspace.initial_user_esp);
+    hal_irq_restore(irq_flags);
+    return 0;
+}
+
+int32_t proc_exec_current(struct trapframe *tf, const char *name)
+{
+    if (tf == NULL) {
+        return -EINVAL;
+    }
+    if ((tf->cs & 3U) != 3U) {
+        return -EPERM;
+    }
+    if (name == NULL) {
+        return -EFAULT;
+    }
+    if (name[0] == '\0') {
+        return -EINVAL;
+    }
+
+    const struct user_image *img = NULL;
+    const int32_t rc = user_image_lookup(name, &img);
+    if (rc != 0) {
+        return rc;
+    }
+    return proc_exec_impl(tf, img, NULL, USER_SIZE);
+}
+
+static int32_t validate_wait_request(int32_t pid, const struct uspace *space,
+                                     uintptr_t user_status, int options)
+{
+    if ((options & ~WNOHANG) != 0) {
+        return -EINVAL;
+    }
+    if ((pid != -1) && (pid <= 0)) {
+        return -EINVAL;
+    }
+    if (user_status != 0U) {
+        uintptr_t linear = 0U;
+        if (uaccess_translate(space, user_status, sizeof(int32_t), &linear) != 0) {
+            return -EFAULT;
+        }
+    }
+    return 0;
+}
+
+static void scan_direct_children(const struct pcb *parent, int32_t pid,
+                                 struct pcb **zombie_out, bool *has_live_out)
+{
+    *zombie_out = NULL;
+    *has_live_out = false;
+
+    int32_t cur_slot = parent->first_child;
+    uint32_t steps = 0U;
+    while ((cur_slot > 0) && (cur_slot < (int32_t)MAX_PROCS) && (steps < MAX_PROCS)) {
+        struct pcb *const child = proc_slot((uint32_t)cur_slot);
+        if ((pid == -1) || (child->pid == (uint32_t)pid)) {
+            if (child->state == (uint32_t)PROC_ZOMBIE) {
+                *zombie_out = child;
+                return;
+            }
+            *has_live_out = true;
+        }
+        cur_slot = child->next_sibling;
+        steps++;
+    }
+    if (cur_slot != PROC_NO_IDX) {
+        PANIC("PCB sibling list cycle during wait (pid %u)", (unsigned int)parent->pid);
+    }
+}
+
+static int32_t reap_matched_zombie(struct pcb *zombie, const struct uspace *space,
+                                   uintptr_t user_status, int *kstatus_out)
+{
+    const int32_t child_pid = (int32_t)zombie->pid;
+    const int32_t child_status = zombie->exit_status;
+
+    /* Copy exit status BEFORE proc_free() so copy failure never loses the zombie. */
+    if (user_status != 0U) {
+        const int32_t rc = copy_to_user(space, user_status,
+                                        &child_status, sizeof(child_status));
+        if (rc != 0) {
+            return rc;
+        }
+    }
+    if (kstatus_out != NULL) {
+        *kstatus_out = (int)child_status;
+    }
+
+    proc_free(zombie);
+    return child_pid;
+}
+
+int32_t proc_wait_impl(int32_t pid, const struct uspace *space, uintptr_t user_status,
+                       int *kstatus_out, int options)
+{
+    const int32_t val_rc = validate_wait_request(pid, space, user_status, options);
+    if (val_rc != 0) {
+        return val_rc;
+    }
+
+    const uint32_t irq_flags = hal_irq_save();
+    for (;;) {
+        struct pcb *const parent = proc_current();
+        if ((parent == NULL) || (parent->magic != PCB_MAGIC) ||
+            (parent->pid == 0U) || (parent->slot == 0U) ||
+            (parent->state != (uint32_t)PROC_RUNNING)) {
+            hal_irq_restore(irq_flags);
+            return -EPERM;
+        }
+
+        struct pcb *zombie = NULL;
+        bool has_live = false;
+        scan_direct_children(parent, pid, &zombie, &has_live);
+
+        if (zombie != NULL) {
+            const int32_t res = reap_matched_zombie(zombie, space, user_status, kstatus_out);
+            hal_irq_restore(irq_flags);
+            return res;
+        }
+        if (!has_live) {
+            hal_irq_restore(irq_flags);
+            return -ECHILD;
+        }
+        if ((options & WNOHANG) != 0) {
+            hal_irq_restore(irq_flags);
+            return 0;
+        }
+
+        proc_wait_block(parent, pid);
+    }
 }
 
 static int user_run_internal(const struct user_image *img, struct pcb **keep_zombie_out)

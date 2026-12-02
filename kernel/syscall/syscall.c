@@ -227,6 +227,44 @@ static int32_t sys_fork_handler(const struct syscall_ctx *ctx,
     return proc_fork_current(ctx->tf);
 }
 
+static int32_t sys_exec_handler(const struct syscall_ctx *ctx,
+                                const struct syscall_args *args)
+{
+    const struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (ctx->tf == NULL) ||
+        (p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        return -EPERM;
+    }
+
+    const struct uspace space = caller_uspace(ctx);
+    char kname[MAX_EXEC_NAME_LEN];
+    size_t name_len = 0U;
+    const int32_t copy_rc = copy_str_from_user(&space, kname, sizeof(kname),
+                                               (uintptr_t)args->arg[0], &name_len);
+    if (copy_rc != 0) {
+        return copy_rc;
+    }
+    if (name_len == 0U) {
+        return -EINVAL;
+    }
+
+    return proc_exec_current(ctx->tf, kname);
+}
+
+static int32_t sys_waitpid_handler(const struct syscall_ctx *ctx,
+                                   const struct syscall_args *args)
+{
+    const struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (ctx->tf == NULL) ||
+        (p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        return -EPERM;
+    }
+
+    const struct uspace space = caller_uspace(ctx);
+    return proc_wait_impl((int32_t)args->arg[0], &space,
+                          (uintptr_t)args->arg[1], NULL, (int)args->arg[2]);
+}
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_INVALID]  = {NULL, 0U, "invalid"},
     [SYS_WRITE]    = {sys_write_handler, 3U, "write"},
@@ -237,7 +275,9 @@ static const struct syscall_entry s_syscall_table[SYS_MAX] = {
     [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"},
     [SYS_SLEEP]    = {sys_sleep_handler, 1U, "sleep"},
     [SYS_YIELD]    = {sys_yield_handler, 0U, "yield"},
-    [SYS_FORK]     = {sys_fork_handler, 0U, "fork"}
+    [SYS_FORK]     = {sys_fork_handler, 0U, "fork"},
+    [SYS_EXEC]     = {sys_exec_handler, 1U, "exec"},
+    [SYS_WAITPID]  = {sys_waitpid_handler, 3U, "waitpid"}
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)
@@ -271,5 +311,7 @@ void syscall_dispatch(struct trapframe *tf)
         .arg = {tf->ebx, tf->ecx, tf->edx, tf->esi, tf->edi, tf->ebp}
     };
     const int32_t ret = s_syscall_table[num].handler(&ctx, &args);
-    tf->eax = (uint32_t)ret;
+    if ((num != SYS_EXEC) || (ret < 0)) {
+        tf->eax = (uint32_t)ret;
+    }
 }

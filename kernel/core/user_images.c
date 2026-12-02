@@ -6,6 +6,9 @@
  */
 
 #include "user.h"
+#include "kstring.h"
+#include <myos/errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -172,3 +175,157 @@ const struct user_image *user_fork_stress_image(void)
 }
 
 #endif /* TEST_FORK_IMAGES */
+
+#ifdef TEST_EXEC_IMAGES
+
+extern const uint8_t user_img_execdemo_data[];
+extern const uint32_t user_img_execdemo_size;
+extern const uint8_t user_img_exec_target_data[];
+extern const uint32_t user_img_exec_target_size;
+
+static struct user_image s_execdemo_image;
+static struct user_image s_exec_target_image;
+
+const struct user_image *user_execdemo_image(void)
+{
+    s_execdemo_image.data = user_img_execdemo_data;
+    s_execdemo_image.size = (size_t)user_img_execdemo_size;
+    s_execdemo_image.entry_offset = 0U;
+    s_execdemo_image.name = "execdemo";
+    return &s_execdemo_image;
+}
+
+const struct user_image *user_exec_target_image(void)
+{
+    s_exec_target_image.data = user_img_exec_target_data;
+    s_exec_target_image.size = (size_t)user_img_exec_target_size;
+    s_exec_target_image.entry_offset = 0U;
+    s_exec_target_image.name = "exec_target";
+    return &s_exec_target_image;
+}
+
+#endif /* TEST_EXEC_IMAGES */
+
+#ifdef TEST_WAIT_IMAGES
+
+extern const uint8_t user_img_waitdemo_data[];
+extern const uint32_t user_img_waitdemo_size;
+
+static struct user_image s_waitdemo_image;
+
+const struct user_image *user_waitdemo_image(void)
+{
+    s_waitdemo_image.data = user_img_waitdemo_data;
+    s_waitdemo_image.size = (size_t)user_img_waitdemo_size;
+    s_waitdemo_image.entry_offset = 0U;
+    s_waitdemo_image.name = "waitdemo";
+    return &s_waitdemo_image;
+}
+
+#endif /* TEST_WAIT_IMAGES */
+
+#ifdef TEST_BUILD
+static const struct user_image *s_test_image_override = NULL;
+
+void user_images_set_test_override(const struct user_image *img)
+{
+    s_test_image_override = img;
+}
+#endif
+
+static bool image_name_matches(const char *a, const char *b)
+{
+    if ((a == NULL) || (b == NULL)) {
+        return false;
+    }
+    const size_t la = kstrlen(a);
+    const size_t lb = kstrlen(b);
+    if ((la == 0U) || (la != lb)) {
+        return false;
+    }
+    return kmemcmp((struct kmem_pair){.a = a, .b = b, .len = la}) == 0;
+}
+
+typedef const struct user_image *(*user_image_getter_t)(void);
+
+static const struct user_image *user_image_lookup_raw(const char *name)
+{
+    static const user_image_getter_t s_builtin_getters[] = {
+        user_hello_image,
+        user_psdemo_image,
+        user_statedemo_image,
+#ifdef TEST_EXEC_IMAGES
+        user_execdemo_image,
+        user_exec_target_image,
+#endif
+#ifdef TEST_WAIT_IMAGES
+        user_waitdemo_image,
+#endif
+#ifdef TEST_FORK_IMAGES
+        user_forkdemo_image,
+        user_fork_stress_image,
+#endif
+#ifdef TEST_SCHED_IMAGES
+        user_yielder_image,
+        user_sleeper_image,
+#endif
+    };
+
+#ifdef TEST_BUILD
+    if ((s_test_image_override != NULL) &&
+        image_name_matches(s_test_image_override->name, name)) {
+        return s_test_image_override;
+    }
+#endif
+
+    const size_t n = sizeof(s_builtin_getters) / sizeof(s_builtin_getters[0]);
+    for (size_t i = 0U; i < n; i++) {
+        const struct user_image *const img = s_builtin_getters[i]();
+        if ((img != NULL) && image_name_matches(img->name, name)) {
+            return img;
+        }
+    }
+
+#ifdef TEST_USER_SUITE
+    size_t evil_count = 0U;
+    const struct user_image *const evil = user_evil_images(&evil_count);
+    for (size_t i = 0U; i < evil_count; i++) {
+        if (image_name_matches(evil[i].name, name)) {
+            return &evil[i];
+        }
+    }
+#endif
+
+    return NULL;
+}
+
+int32_t user_image_lookup(const char *name, const struct user_image **img_out)
+{
+    if (img_out != NULL) {
+        *img_out = NULL;
+    }
+    if ((name == NULL) || (name[0] == '\0')) {
+        return -EINVAL;
+    }
+
+    const struct user_image *const raw = user_image_lookup_raw(name);
+    if (raw == NULL) {
+        return -ENOENT;
+    }
+    if (!user_image_valid(raw)) {
+        return -EINVAL;
+    }
+    if (img_out != NULL) {
+        *img_out = raw;
+    }
+    return 0;
+}
+
+const struct user_image *user_image_find(const char *name)
+{
+    const struct user_image *img = NULL;
+    if (user_image_lookup(name, &img) != 0) {
+        return NULL;
+    }
+    return img;
+}

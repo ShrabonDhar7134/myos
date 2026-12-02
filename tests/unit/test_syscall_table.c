@@ -65,9 +65,17 @@ int main(void)
     assert(strcmp(name, "yield") == 0);
     assert(nargs == 0U);
 
-    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(syscall_lookup_test(SYS_FORK, &name, &nargs) == 0);
     assert(strcmp(name, "fork") == 0);
     assert(nargs == 0U);
+
+    assert(syscall_lookup_test(SYS_EXEC, &name, &nargs) == 0);
+    assert(strcmp(name, "exec") == 0);
+    assert(nargs == 1U);
+
+    assert(syscall_lookup_test(SYS_MAX - 1U, &name, &nargs) == 0);
+    assert(strcmp(name, "waitpid") == 0);
+    assert(nargs == 3U);
 
     assert(syscall_lookup_test(SYS_MAX, &name, &nargs) == -ENOSYS);
     assert(syscall_lookup_test(UINT32_MAX, &name, &nargs) == -ENOSYS);
@@ -137,6 +145,18 @@ int main(void)
     assert((int32_t)tf.eax == -EPERM);
 
     tf.eax = SYS_FORK;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EPERM);
+
+    tf.eax = SYS_EXEC;
+    tf.ebx = UACCESS_LOW;
+    syscall_dispatch(&tf);
+    assert((int32_t)tf.eax == -EPERM);
+
+    tf.eax = SYS_WAITPID;
+    tf.ebx = (uint32_t)-1;
+    tf.ecx = 0U;
+    tf.edx = 0U;
     syscall_dispatch(&tf);
     assert((int32_t)tf.eax == -EPERM);
 

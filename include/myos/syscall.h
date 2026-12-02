@@ -27,9 +27,12 @@
 #define SYS_SLEEP       7U  /* int sys_sleep(uint32_t ticks) */
 #define SYS_YIELD       8U  /* int sys_yield(void) */
 #define SYS_FORK        9U  /* pid_t sys_fork(void) */
-#define SYS_MAX         10U /* Upper bound (exclusive) of syscall table */
+#define SYS_EXEC        10U /* int sys_exec(const char *program_name) */
+#define SYS_WAITPID     11U /* pid_t sys_waitpid(pid_t pid, int *status, int options) */
+#define SYS_MAX         12U /* Upper bound (exclusive) of syscall table */
 
-#define MAX_WRITE_LEN   4096U
-#define MAX_SLEEP_TICKS 1000U
+#define MAX_WRITE_LEN     4096U
+#define MAX_SLEEP_TICKS   1000U
+#define MAX_EXEC_NAME_LEN 32U
 
 #endif /* MYOS_SYSCALL_H */

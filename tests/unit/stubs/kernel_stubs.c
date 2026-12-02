@@ -170,3 +170,42 @@ int32_t proc_fork_current(const struct trapframe *parent_tf)
     return -ENOSYS;
 }
 #endif
+
+#if !defined(TEST_EXEC_LINKED) && !defined(TEST_FORK_LINKED)
+int32_t proc_exec_current(struct trapframe *tf, const char *name)
+{
+    (void)tf;
+    (void)name;
+    return -ENOSYS;
+}
+#endif
+
+#if !defined(TEST_WAIT_LINKED) && !defined(TEST_EXEC_LINKED) && !defined(TEST_FORK_LINKED)
+int32_t proc_wait_impl(int32_t pid, const struct uspace *space, uintptr_t user_status,
+                       int *kstatus_out, int options)
+{
+    (void)pid;
+    (void)space;
+    (void)user_status;
+    (void)kstatus_out;
+    (void)options;
+    return -ENOSYS;
+}
+#endif
+
+#ifndef TEST_EXEC_IMAGES_LINKED
+int32_t user_image_lookup(const char *name, const struct user_image **img_out)
+{
+    (void)name;
+    if (img_out != NULL) {
+        *img_out = NULL;
+    }
+    return -ENOENT;
+}
+
+const struct user_image *user_image_find(const char *name)
+{
+    (void)name;
+    return NULL;
+}
+#endif

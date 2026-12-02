@@ -95,6 +95,34 @@ pid_t sys_fork(void)
     return (pid_t)syscall0(SYS_FORK);
 }
 
+int sys_exec(const char *program_name)
+{
+    return (int)syscall1(SYS_EXEC, (uint32_t)(uintptr_t)program_name);
+}
+
+int exec(const char *program_name)
+{
+    return sys_exec(program_name);
+}
+
+pid_t sys_waitpid(pid_t pid, int *status, int options)
+{
+    return (pid_t)syscall3(SYS_WAITPID,
+                           (uint32_t)pid,
+                           (uint32_t)(uintptr_t)status,
+                           (uint32_t)options);
+}
+
+pid_t waitpid(pid_t pid, int *status, int options)
+{
+    return sys_waitpid(pid, status, options);
+}
+
+pid_t wait(int *status)
+{
+    return waitpid(-1, status, 0);
+}
+
 size_t user_strlen(const char *s)
 {
     size_t n = 0U;

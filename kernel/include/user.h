@@ -11,7 +11,9 @@
 
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
+#include "uaccess.h"
 #include <myos/usermode.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -22,11 +24,22 @@ struct user_image {
     const char *name;
 };
 
+bool user_image_valid(const struct user_image *img);
+int32_t user_image_lookup(const char *name, const struct user_image **img_out);
+const struct user_image *user_image_find(const char *name);
+
+int32_t proc_load_user_image(struct pcb *pcb, const struct user_image *img,
+                             void *dst_mem, size_t dst_bytes);
 struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid);
 int32_t proc_fork_impl(const struct trapframe *parent_tf,
                        void *dst_mem, const void *src_mem, size_t mem_bytes,
                        struct pcb **child_out);
 int32_t proc_fork_current(const struct trapframe *parent_tf);
+int32_t proc_exec_impl(struct trapframe *tf, const struct user_image *img,
+                       void *dst_mem, size_t dst_bytes);
+int32_t proc_exec_current(struct trapframe *tf, const char *name);
+int32_t proc_wait_impl(int32_t pid, const struct uspace *space, uintptr_t user_status,
+                       int *kstatus_out, int options);
 int user_run(const struct user_image *img);
 #ifdef TEST_USER_SUITE
 int user_run_keep_zombie(const struct user_image *img, struct pcb **pcb_out);
@@ -45,6 +58,16 @@ const struct user_image *user_sleeper_image(void);
 #ifdef TEST_FORK_IMAGES
 const struct user_image *user_forkdemo_image(void);
 const struct user_image *user_fork_stress_image(void);
+#endif
+#ifdef TEST_EXEC_IMAGES
+const struct user_image *user_execdemo_image(void);
+const struct user_image *user_exec_target_image(void);
+#endif
+#ifdef TEST_WAIT_IMAGES
+const struct user_image *user_waitdemo_image(void);
+#endif
+#ifdef TEST_BUILD
+void user_images_set_test_override(const struct user_image *img);
 #endif
 
 #endif /* __ASSEMBLER__ */
