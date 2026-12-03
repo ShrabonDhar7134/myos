@@ -1208,6 +1208,9 @@ int paging_destroy_kernel_pd(paddr_t pd_pa, const struct paging_ops *ops)
         if ((pde & PDE_PS) != 0U) {
             return -EINVAL;
         }
+        if (direct_count >= PAGING_DIRECT_MAP_MAX_PTS) {
+            return -EINVAL;
+        }
         direct_pt_pas[direct_count++] = pde_frame_addr(pde);
     }
 

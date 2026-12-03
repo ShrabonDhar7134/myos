@@ -1161,6 +1161,42 @@ static void test_m31_e820_holes_reserved_mmio_and_max_cap(void)
     pmm_check_invariants();
 }
 
+static void test_m31_destroy_rejects_excess_direct_pdes(void)
+{
+    /* Build an 896 MiB PD (224 direct PDEs), then inject a 225th present PDE at 992. */
+    test_stubs_reset();
+    struct myos_bootinfo bi;
+    bootinfo_init(&bi);
+    bootinfo_add(&bi, 0x00100000ULL, 0x37F00000ULL, MYOS_E820_TYPE_USABLE, 1U, 24U);
+    pmm_init(&bi, 0x001916C8U);
+
+    struct sim_mem *const sim = &g_sim;
+    sim_mem_init(sim);
+    const struct paging_ops ops = make_sim_ops(sim);
+    const struct paging_kernel_layout layout = make_test_layout(0x001916C8U);
+    paddr_t pd_pa = 0U;
+
+    assert(paging_build_kernel_pd(&layout, &ops, &pd_pa) == 0);
+    struct page_directory *const pd =
+        (struct page_directory *)ops.phys_to_ptr(ops.ctx, pd_pa);
+    assert(pd != NULL);
+
+    /* Corrupt PDE[992] (225th direct-map PDE) -> must return -EINVAL without freeing any frame */
+    pd->entries[PAGING_DIRECT_MAP_PD_START + PAGING_DIRECT_MAP_MAX_PTS] =
+        pde_make(0x00200000U, PDE_P | PDE_W);
+    const uint32_t before_free_calls = sim->free_calls;
+    assert(paging_destroy_kernel_pd(pd_pa, &ops) == -EINVAL);
+    assert(sim->free_calls == before_free_calls);
+    assert(sim_active_frame_count(sim) == (PAGING_KERNEL_FRAME_COUNT + 224U));
+    pmm_check_invariants();
+
+    /* Restore PDE[992] and verify clean destruction */
+    pd->entries[PAGING_DIRECT_MAP_PD_START + PAGING_DIRECT_MAP_MAX_PTS] = 0U;
+    assert(paging_destroy_kernel_pd(pd_pa, &ops) == 0);
+    assert(sim_active_frame_count(sim) == 0U);
+    pmm_check_invariants();
+}
+
 static void test_m31_direct_map_rollback_all_points(void)
 {
     const uint32_t total_128m = PAGING_KERNEL_FRAME_COUNT + 32U;
@@ -1226,6 +1262,7 @@ int main(void)
     test_m23_pte_allowlist_and_guards();
     test_m31_direct_map_128m_and_aliases();
     test_m31_e820_holes_reserved_mmio_and_max_cap();
+    test_m31_destroy_rejects_excess_direct_pdes();
     test_m31_direct_map_rollback_all_points();
     test_m31_phys_to_virt_guards();
 
