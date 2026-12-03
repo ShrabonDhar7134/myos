@@ -9,22 +9,26 @@ ENTRY(_kentry)
 SECTIONS
 {
     . = 0x00100000;
-    __kernel_start = .;
 
     /* Page-aligned .text (4 KiB boundary prepares RX vs RO/RW W^X permissions in Exp 13).
      * .text.boot MUST be first so physical 0x00100000 executes _kentry. */
     .text ALIGN(4096) : {
+        kernel_text_start = .;
         *(.text.boot)
         *(.text .text.*)
+        kernel_text_end = .;
     }
 
     /* Page-aligned .rodata so read-only data can be mapped non-executable/read-only in Exp 13. */
     .rodata ALIGN(4096) : {
+        kernel_rodata_start = .;
         *(.rodata .rodata.*)
+        kernel_rodata_end = .;
     }
 
     /* Page-aligned .data so writable data sits on separate pages from .rodata/.text. */
     .data ALIGN(4096) : {
+        kernel_data_start = .;
         *(.data .data.*)
     }
 
@@ -37,7 +41,7 @@ SECTIONS
         __bss_end = .;
     }
 
-    __kernel_end = .;
+    kernel_end_sym = .;
 
     /DISCARD/ : {
         *(.comment)

@@ -24,7 +24,12 @@ enum proc_wait_reason {
     PROC_WAIT_NONE           = 0U,
     PROC_WAIT_SLEEP          = 1U,
     PROC_WAIT_CHILD          = 2U,
-    PROC_WAIT_CHILD_RESERVED = PROC_WAIT_CHILD
+    PROC_WAIT_CHILD_RESERVED = PROC_WAIT_CHILD,
+    PROC_WAIT_IPC_SEND       = 3U,
+    PROC_WAIT_IPC_RECV       = 4U,
+    PROC_WAIT_MUTEX          = 5U,
+    PROC_WAIT_SEM            = 6U,
+    PROC_WAIT_BANKER         = 7U
 };
 
 /*
@@ -92,6 +97,8 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid);
 void proc_set_name(struct pcb *p, const char *name);
 void proc_free(struct pcb *p);
 void proc_wait_block(struct pcb *p, int32_t target_pid);
+void proc_ipc_block(struct pcb *p, enum proc_wait_reason reason);
+void proc_block_current(struct pcb *p, enum proc_wait_reason reason, int32_t wait_pid);
 __attribute__((noreturn)) void proc_exit_current(int status);
 
 int proc_apply_event(struct pcb *p, enum proc_event ev);

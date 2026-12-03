@@ -21,7 +21,7 @@
 
 **Note**: exp01-setup is a historic alias for the scaffold and must not be deleted. Experiments 1 and 2 are "Not for Evaluation" per the lab sheet.
 
-**Current progress**: Phase A Experiments 1–8 (`exp08a-scheduler-core`, `exp08b-process-lifecycle`) and Experiment 9 (timer-driven Ring-3 preemptive round-robin scheduler) are implemented and verified. Experiments 10–14 remain planned.
+**Current progress**: Phase A Experiments 1–12 (`exp08a-scheduler-core`, `exp08b-process-lifecycle`, `exp09-preemptive-scheduler`, `exp10-ipc`, `exp11-sync`, and `exp12-resource-alloc` Banker's Algorithm) are implemented and verified. Experiments 13–14 remain planned.
 
 ## Phase B: Hardening & Foundations
 - Kernel hardening: KASLR, stack canaries, RELRO, W^X, CET shadow stacks

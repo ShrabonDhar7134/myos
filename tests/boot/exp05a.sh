@@ -38,24 +38,29 @@ expand_exception_template() {
 
     local eip_hex
     local stack_hex
+    local kend_hex
     eip_hex=$("$NM" "$elf" | awk -v sym="$fault_sym" '$3 == sym { print $1; exit }')
     stack_hex=$("$NM" "$elf" | awk '$3 == "test_fault_stack" { print $1; exit }')
+    kend_hex=$("$NM" "$elf" | awk '$3 == "kernel_end_sym" { print $1; exit }')
 
-    if [ -z "$eip_hex" ] || [ -z "$stack_hex" ]; then
-        echo "ERROR: missing symbol ($fault_sym or test_fault_stack) in $elf" >&2
+    if [ -z "$eip_hex" ] || [ -z "$stack_hex" ] || [ -z "$kend_hex" ]; then
+        echo "ERROR: missing symbol ($fault_sym, test_fault_stack, or kernel_end_sym) in $elf" >&2
         return 1
     fi
 
     local eip_fmt
     local esp_fmt
+    local cr3_fmt
     eip_fmt=$(printf "0x%08x" $((16#$eip_hex)))
     # Documented trapframe ESP(frame) formula:
     #   stack_top = test_fault_stack + 4096 (4 KiB aligned test stack)
     #   CPU pushes EFLAGS/CS/EIP (12B), stub pushes error_code/vector (8B),
     #   pushal records ESP right before pushal = stack_top - 20.
     esp_fmt=$(printf "0x%08x" $((16#$stack_hex + 4096 - 20)))
+    # First frame allocated by PMM after [0, ALIGN_UP(kernel_end_sym)) is the kernel PD.
+    cr3_fmt=$(printf "0x%08x" $(( (16#$kend_hex + 4095) & ~4095 )))
 
-    sed -e "s/@EIP@/${eip_fmt}/g" -e "s/@ESP@/${esp_fmt}/g" "$tmpl" > "$out_file"
+    sed -e "s/@EIP@/${eip_fmt}/g" -e "s/@ESP@/${esp_fmt}/g" -e "s/@CR3@/${cr3_fmt}/g" "$tmpl" > "$out_file"
 }
 
 run_test() {

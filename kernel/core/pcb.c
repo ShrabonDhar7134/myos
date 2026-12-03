@@ -11,6 +11,9 @@
 #include "arch/hal.h"
 #include "core/procevent.h"
 #include "core/sched.h"
+#include "ipc/ipc.h"
+#include "resource/banker.h"
+#include "sync/sync.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -286,6 +289,10 @@ void proc_check_invariants(void)
                 PANIC("invariant I3 violated: BLOCKED pid %u has wait_reason NONE",
                       (unsigned int)p->pid);
             }
+            if (p->wait_reason > (uint32_t)PROC_WAIT_BANKER) {
+                PANIC("invariant I3 violated: BLOCKED pid %u has unknown wait_reason %u",
+                      (unsigned int)p->pid, (unsigned int)p->wait_reason);
+            }
             if ((p->wait_reason == (uint32_t)PROC_WAIT_SLEEP) && (p->wake_tick == 0U)) {
                 PANIC("invariant I3 violated: SLEEP pid %u has wake_tick 0",
                       (unsigned int)p->pid);
@@ -294,6 +301,17 @@ void proc_check_invariants(void)
                 (p->wait_pid != -1) && (p->wait_pid <= 0)) {
                 PANIC("invariant I3 violated: WAIT_CHILD pid %u has invalid wait_pid %d",
                       (unsigned int)p->pid, (int)p->wait_pid);
+            }
+            if (((p->wait_reason == (uint32_t)PROC_WAIT_IPC_SEND) ||
+                 (p->wait_reason == (uint32_t)PROC_WAIT_IPC_RECV) ||
+                 (p->wait_reason == (uint32_t)PROC_WAIT_MUTEX) ||
+                 (p->wait_reason == (uint32_t)PROC_WAIT_SEM) ||
+                 (p->wait_reason == (uint32_t)PROC_WAIT_BANKER)) &&
+                (p->wait_pid != 0)) {
+                PANIC("invariant I3 violated: wait_reason %u pid %u has wait_pid %d",
+                      (unsigned int)p->wait_reason,
+                      (unsigned int)p->pid,
+                      (int)p->wait_pid);
             }
         } else if ((p->wait_reason != (uint32_t)PROC_WAIT_NONE) || (p->wait_pid != 0)) {
             PANIC("invariant I3 violated: non-BLOCKED pid %u has wait_reason %u wait_pid %d",
@@ -357,9 +375,13 @@ static int proc_apply_event_one(struct pcb *p, enum proc_event ev)
     const uint32_t to = (uint32_t)next;
 
     if (to == (uint32_t)PROC_UNUSED) {
+        const uint32_t dead_slot = p->slot;
         if ((int32_t)p->slot == s_current_slot) {
             s_current_slot = 0;
         }
+        ipc_on_proc_exit(dead_slot, pid);
+        sync_on_proc_exit(dead_slot, pid);
+        banker_on_proc_exit(dead_slot, pid);
         unlink_child(p);
         reparent_children_to_kernel(p);
         /*
@@ -386,6 +408,9 @@ static int proc_apply_event_one(struct pcb *p, enum proc_event ev)
         }
         p->state = to;
         if (to == (uint32_t)PROC_ZOMBIE) {
+            ipc_on_proc_exit(p->slot, pid);
+            sync_on_proc_exit(p->slot, pid);
+            banker_on_proc_exit(p->slot, pid);
             reparent_children_to_kernel(p);
         }
     }
@@ -556,13 +581,52 @@ void proc_free(struct pcb *p)
     (void)proc_apply_event(p, ev);
 }
 
-void proc_wait_block(struct pcb *p, int32_t target_pid)
+void proc_block_current(struct pcb *p, enum proc_wait_reason reason, int32_t wait_pid)
 {
     pcb_validate(p);
-    p->wait_reason = (uint32_t)PROC_WAIT_CHILD;
-    p->wait_pid = target_pid;
+    if ((p->slot == 0U) || (p->pid == 0U) ||
+        (p != proc_current()) || (p->state != (uint32_t)PROC_RUNNING)) {
+        PANIC("proc_block_current requires current RUNNING user process");
+    }
+
+    if (reason == PROC_WAIT_SLEEP) {
+        if ((p->wake_tick == 0U) || (wait_pid != 0)) {
+            PANIC("proc_block_current invalid SLEEP metadata (wake=%u wait_pid=%d)",
+                  (unsigned int)p->wake_tick, (int)wait_pid);
+        }
+    } else if (reason == PROC_WAIT_CHILD) {
+        if ((wait_pid != -1) && (wait_pid <= 0)) {
+            PANIC("proc_block_current invalid CHILD wait_pid (%d)", (int)wait_pid);
+        }
+    } else if ((reason == PROC_WAIT_IPC_SEND) || (reason == PROC_WAIT_IPC_RECV) ||
+               (reason == PROC_WAIT_MUTEX) || (reason == PROC_WAIT_SEM) ||
+               (reason == PROC_WAIT_BANKER)) {
+        if (wait_pid != 0) {
+            PANIC("proc_block_current non-child wait_reason %u requires wait_pid 0",
+                  (unsigned int)reason);
+        }
+    } else {
+        PANIC("proc_block_current invalid wait_reason (%u)", (unsigned int)reason);
+    }
+
+    p->wait_reason = (uint32_t)reason;
+    p->wait_pid = wait_pid;
     (void)proc_apply_event(p, PROC_EV_BLOCK);
     sched();
+}
+
+void proc_wait_block(struct pcb *p, int32_t target_pid)
+{
+    proc_block_current(p, PROC_WAIT_CHILD, target_pid);
+}
+
+void proc_ipc_block(struct pcb *p, enum proc_wait_reason reason)
+{
+    pcb_validate(p);
+    if ((reason != PROC_WAIT_IPC_SEND) && (reason != PROC_WAIT_IPC_RECV)) {
+        PANIC("proc_ipc_block invalid wait_reason (%u)", (unsigned int)reason);
+    }
+    proc_block_current(p, reason, 0);
 }
 
 __attribute__((noreturn)) void proc_exit_current(int status)

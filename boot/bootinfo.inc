@@ -20,6 +20,8 @@
 
 #define E820_MAX_ENTRIES         64
 #define E820_ENTRY_SIZE          24
+#define E820_MIN_ENTRY_SIZE      20
+#define BOOTINFO_OFF_ENTRY_SIZES (BOOTINFO_OFF_ENTRIES + (E820_MAX_ENTRIES * E820_ENTRY_SIZE))
 
 #define E820_OFF_BASE            0
 #define E820_OFF_LENGTH          8

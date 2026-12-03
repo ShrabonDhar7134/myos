@@ -15,6 +15,11 @@
 #include "core/pcb.h"
 #include "core/procevent.h"
 #include "core/sched.h"
+#include "ipc/ipc.h"
+#include "mm/paging.h"
+#include "mm/pmm.h"
+#include "resource/banker.h"
+#include "sync/sync.h"
 #include "kprintf.h"
 #include "ksafe.h"
 #include "kstring.h"
@@ -35,13 +40,20 @@
 #define SYS_WRAP_ADDR           0xFFFFFFF0U
 #define SYS_WRAP_LEN            0x20U
 #define SYS_PATTERN_LINE_LEN    64U
-
 static struct myos_bootinfo k_bootinfo;
+extern uint8_t kernel_text_start[];
+extern uint8_t kernel_text_end[];
+extern uint8_t kernel_rodata_start[];
+extern uint8_t kernel_rodata_end[];
+extern uint8_t kernel_data_start[];
+extern uint8_t kernel_end_sym[];
 /* Volatile probes prove .bss zeroing and .data preservation across boot. */
 static volatile uint8_t s_bss_probe[TEST_BSS_BYTES];
 static volatile uint32_t s_data_probe = TEST_DATA_MAGIC;
 
-_Static_assert(sizeof(struct myos_bootinfo) == 1552, "myos_bootinfo size mismatch");
+_Static_assert(sizeof(struct myos_bootinfo) == 1616, "myos_bootinfo size mismatch");
+_Static_assert(offsetof(struct myos_bootinfo, e820_entry_sizes) == 1552,
+               "myos_bootinfo.e820_entry_sizes offset mismatch");
 
 static const char *e820_type_name(uint32_t type)
 {
@@ -67,9 +79,16 @@ static uint64_t compute_usable_ram_above_1m_kib(const struct myos_bootinfo *bi)
 
     for (uint32_t i = 0U; (i < bi->e820_count) && (i < MYOS_E820_MAX_ENTRIES); i++) {
         const struct myos_e820_entry *e = &bi->entries[i];
+        const uint8_t sz = bi->e820_entry_sizes[i];
         uint64_t end = 0ULL;
         uint64_t contrib = 0ULL;
 
+        if ((sz < MYOS_E820_MIN_SIZE) || (sz > MYOS_E820_MAX_SIZE)) {
+            continue;
+        }
+        if ((sz == MYOS_E820_MAX_SIZE) && ((e->acpi_ext & 1U) == 0U)) {
+            continue;
+        }
         if (e->type != MYOS_E820_TYPE_USABLE) {
             continue;
         }
@@ -247,11 +266,9 @@ void kearly_entry(const struct myos_bootinfo *raw_bootinfo)
 
     kmain(&k_bootinfo);
 }
-
 void kmain(const struct myos_bootinfo *bootinfo)
 {
     uint64_t usable_kib = 0ULL;
-
     KASSERT(bootinfo != NULL);
     KASSERT(bootinfo->magic == MYOS_BOOTINFO_MAGIC);
 
@@ -294,8 +311,21 @@ void kmain(const struct myos_bootinfo *bootinfo)
             (unsigned int)masks.master,
             (unsigned int)masks.slave);
 
+    pmm_init(bootinfo, (paddr_t)(uintptr_t)kernel_end_sym);
     proc_init();
+    ipc_init();
+    sync_init();
+    banker_init();
     pit_init();
+    const struct paging_kernel_layout kernel_layout = {
+        .text_start   = (paddr_t)(uintptr_t)kernel_text_start,
+        .text_end     = (paddr_t)(uintptr_t)kernel_text_end,
+        .rodata_start = (paddr_t)(uintptr_t)kernel_rodata_start,
+        .rodata_end   = (paddr_t)(uintptr_t)kernel_rodata_end,
+        .data_start   = (paddr_t)(uintptr_t)kernel_data_start,
+        .kernel_end   = (paddr_t)(uintptr_t)kernel_end_sym
+    };
+    paging_init(&kernel_layout);
     hal_irq_enable();
 
     wait_for_timer_ticks(TIMER_TEST_TARGET_TICKS);
@@ -457,6 +487,154 @@ void kmain(const struct myos_bootinfo *bootinfo)
     kprintf("Kernel halted.\n");
     ktest_exit(0x10U);
     hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_IPC_DEMO)
+    const int ipc_st = user_run(user_ipcdemo_image());
+    KASSERT(ipc_st == 0);
+    kprintf("exp10_ipcdemo: exit=%d ok\n", ipc_st);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_IPC_CLEANUP)
+    const struct pcb *const victim = proc_spawn_user(user_ipc_victim_image(), 0U);
+    KASSERT(victim != NULL);
+    const uint32_t victim_pid = victim->pid;
+    const uint32_t victim_slot = victim->slot;
+    sched_arm_ipc_cleanup_test();
+    sched_run();
+    int st_victim = -1;
+    KASSERT(sched_take_exit_status(victim_pid, &st_victim) &&
+            (st_victim == USER_STATUS_WATCHDOG));
+    kprintf("exp10_cleanup: killed pid=%u slot=%u ok\n",
+            (unsigned int)victim_pid, (unsigned int)victim_slot);
+
+    const struct pcb *const slp = proc_spawn_user(user_sleeper_image(), 0U);
+    const struct pcb *const demo = proc_spawn_user(user_ipcdemo_image(), 0U);
+    KASSERT((slp != NULL) && (demo != NULL));
+    const uint32_t slp_pid = slp->pid;
+    const uint32_t slp_slot = slp->slot;
+    const uint32_t demo_pid = demo->pid;
+    KASSERT(slp_slot == victim_slot);
+    sched_run();
+    int st_slp = -1;
+    int st_demo = -1;
+    KASSERT(sched_take_exit_status(slp_pid, &st_slp) && (st_slp == 0));
+    KASSERT(sched_take_exit_status(demo_pid, &st_demo) && (st_demo == 0));
+    kprintf("exp10_cleanup: stale_waiter_prevented reused_slot=%u ok\n",
+            (unsigned int)slp_slot);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_SYNC_DEMO)
+    const int sync_st = user_run(user_syncdemo_image());
+    KASSERT(sync_st == 0);
+    kprintf("exp11_syncdemo: exit=%d ok\n", sync_st);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_SYNC_CLEANUP)
+    /* Phase 1: Mutex blocked waiter killed -> queue cleaned -> slot reused safely */
+    sync_test_set_counter_kernel(1U);
+    sched_arm_sync_cleanup_test(SCHED_SYNC_CLEANUP_MUTEX_BLOCKED);
+    const int sc_p1 = user_run(user_synccleanup_image());
+    KASSERT(sc_p1 == 0);
+
+    /* Phase 2: Sem blocked waiter killed -> slot reused -> 1 token goes to good waiter */
+    sync_test_set_counter_kernel(2U);
+    sched_arm_sync_cleanup_test(SCHED_SYNC_CLEANUP_SEM_BLOCKED);
+    const int sc_p2 = user_run(user_synccleanup_image());
+    KASSERT(sc_p2 == 0);
+
+    /* Phase 3: Sem pending-READY waiter killed -> token redistributed once to surviving waiter */
+    sync_test_set_counter_kernel(3U);
+    sched_arm_sync_cleanup_test(SCHED_SYNC_CLEANUP_SEM_READY);
+    const int sc_p3 = user_run(user_synccleanup_image());
+    KASSERT(sc_p3 == 0);
+
+    kprintf("exp11_synccleanup: exit=0 ok\n");
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_BANKER_DEMO)
+    const int banker_st = user_run(user_bankerdemo_image());
+    KASSERT(banker_st == 0);
+    const struct banker_state *const bst = banker_test_state();
+    KASSERT((bst->available[0] == BANKER_DEFAULT_TOTAL_R0) &&
+            (bst->available[1] == BANKER_DEFAULT_TOTAL_R1) &&
+            (bst->available[2] == BANKER_DEFAULT_TOTAL_R2) &&
+            (bst->waiters.len == 0U));
+    kprintf("exp12_bankerdemo: exit=%d ok\n", banker_st);
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_BANKER_CLEANUP)
+    /* Phase 1: Fault crash while holding resources + fork/exec lifecycle */
+    banker_test_set_phase_kernel(1U);
+    sched_arm_banker_cleanup_test(SCHED_BANKER_CLEANUP_NONE);
+    const int bc_p1 = user_run(user_bankercleanup_image());
+    KASSERT(bc_p1 == 0);
+
+    /* Phase 2: Blocked waiter killed + slot reuse + no stale wakeup/double return */
+    banker_test_set_phase_kernel(2U);
+    sched_arm_banker_cleanup_test(SCHED_BANKER_CLEANUP_BLOCKED);
+    const int bc_p2 = user_run(user_bankercleanup_image());
+    KASSERT(bc_p2 == 0);
+
+    /* Phase 3: Pre-granted PROC_READY waiter killed before returning to Ring 3 */
+    banker_test_set_phase_kernel(3U);
+    sched_arm_banker_cleanup_test(SCHED_BANKER_CLEANUP_PREGRANT_READY);
+    const int bc_p3 = user_run(user_bankercleanup_image());
+    KASSERT(bc_p3 == 0);
+
+    const struct banker_state *const bcst = banker_test_state();
+    KASSERT((bcst->available[0] == BANKER_DEFAULT_TOTAL_R0) &&
+            (bcst->available[1] == BANKER_DEFAULT_TOTAL_R1) &&
+            (bcst->available[2] == BANKER_DEFAULT_TOTAL_R2) &&
+            (bcst->waiters.len == 0U));
+    kprintf("exp12_bankercleanup: exit=0 ok\n");
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(0x10U);
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_EXP13_PF)
+    extern void run_exp13_pf_suite(void);
+    run_exp13_pf_suite();
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(KTEST_EXIT_PASS);
+    hal_halt();
 #else
     kprintf("User mode: entering ring 3\n");
     const int hello_status = user_run(user_hello_image());
@@ -511,6 +689,17 @@ void kmain(const struct myos_bootinfo *bootinfo)
     KASSERT(slp != NULL);
     sched_arm_smash_test();
     sched_run();
+    hal_halt();
+#elif defined(TEST_BUILD) && defined(TEST_EXP13_PF)
+    extern void run_exp13_pf_suite(void);
+    run_exp13_pf_suite();
+    proc_check_invariants();
+    proc_dump();
+    kprintf("Processes created: %u (next pid %u)\n",
+            (unsigned int)proc_created_count(),
+            (unsigned int)proc_next_pid());
+    kprintf("Kernel halted.\n");
+    ktest_exit(KTEST_EXIT_PASS);
     hal_halt();
 #else
 #if defined(TEST_BUILD) && defined(TEST_TRIGGER_NMI)
@@ -750,5 +939,210 @@ void trigger_reap_running_test(void)
     (void)proc_apply_event(p, PROC_EV_DISPATCH);
     proc_free(p);
     hal_halt();
+}
+#endif
+
+#if defined(TEST_BUILD) && defined(TEST_EXP13_PF)
+#include "exception.h"
+#define EXP13_PF_VECTOR          14U
+#define EXP13_WP_SEED            0xA5A55A5AU
+#define EXP13_WP_NEW_VAL         0xDEAD0001U
+#define EXP13_PF_ERR_R0_WP       0x00000003U
+#define EXP13_PF_ERR_R3_NP       0x00000006U
+#define EXP13_PF_ERR_R3_SUP      0x00000007U
+
+extern uint8_t wp_probe_page[];
+extern void wp_probe_write(volatile uint32_t *target, uint32_t val);
+extern void wp_probe_fault_site(void);
+
+static void exp13_verify_allowlist(void)
+{
+    const uint32_t bad_addrs[] = {
+        0x00000000U,
+        PAGING_VGA_PHYS_START,
+        PAGING_KERNEL_PHYS_BASE,
+        PAGING_UACCESS_PHYS_START,
+        USER_BASE + USER_SIZE + PAGE_SIZE
+    };
+    const size_t count = sizeof(bad_addrs) / sizeof(bad_addrs[0]);
+    for (size_t i = 0U; i < count; i++) {
+        pte_t pte = 0U;
+        KASSERT(!paging_test_va_allowed(bad_addrs[i]));
+        KASSERT(paging_test_read_pte(bad_addrs[i], &pte) == -EPERM);
+        KASSERT(paging_test_modify_pte(bad_addrs[i], PTE_W, 0U, NULL, NULL) == -EPERM);
+        KASSERT(paging_test_restore_pte(bad_addrs[i], bad_addrs[i] | PTE_P | PTE_W) == -EPERM);
+    }
+    kprintf("exp13_pf allowlist: ok\n");
+}
+
+static void exp13_run_ring0_wp_probe(void)
+{
+    volatile uint32_t *const target = (volatile uint32_t *)(uintptr_t)wp_probe_page;
+    const uint32_t wp_va = (uint32_t)(uintptr_t)wp_probe_page;
+    KASSERT((hal_read_cr0() & (CR0_PG | CR0_WP)) == (CR0_PG | CR0_WP));
+
+    *target = EXP13_WP_SEED;
+    pte_t orig_pte = 0U;
+    pte_t ro_pte = 0U;
+    KASSERT(paging_test_modify_pte(wp_va, PTE_W, 0U, &orig_pte, &ro_pte) == 0);
+    KASSERT((orig_pte & (PTE_P | PTE_W)) == (PTE_P | PTE_W));
+    KASSERT((ro_pte & (PTE_P | PTE_W)) == PTE_P);
+
+    pf_test_reset_telemetry();
+    pf_test_arm_ring0_wp(wp_va);
+    wp_probe_write(target, EXP13_WP_NEW_VAL);
+    pf_test_disarm_ring0_wp();
+
+    struct pf_test_telemetry tel;
+    KASSERT(pf_test_get_ring0_telemetry(&tel));
+    KASSERT(tel.valid && !tel.is_user && tel.recovered && (tel.count == 1U));
+    KASSERT(tel.cr2 == wp_va);
+    KASSERT(tel.eip == (uint32_t)(uintptr_t)wp_probe_fault_site);
+    KASSERT(tel.error_code == EXP13_PF_ERR_R0_WP);
+    KASSERT(*target == EXP13_WP_SEED);
+
+    pte_t rb_pte = 0U;
+    KASSERT(paging_test_restore_pte(wp_va, orig_pte) == 0);
+    KASSERT(paging_test_read_pte(wp_va, &rb_pte) == 0);
+    KASSERT(rb_pte == orig_pte);
+
+    wp_probe_write(target, EXP13_WP_NEW_VAL);
+    KASSERT(*target == EXP13_WP_NEW_VAL);
+    KASSERT(pf_test_get_ring0_telemetry(&tel) && (tel.count == 1U));
+
+    kprintf("exp13_pf ring0_wp: cr2=0x%08x eip=0x%08x err=0x%08x recovered=1 pte=0x%08x->0x%08x->0x%08x ok\n",
+            (unsigned int)tel.cr2, (unsigned int)tel.eip,
+            (unsigned int)tel.error_code, (unsigned int)orig_pte,
+            (unsigned int)ro_pte, (unsigned int)rb_pte);
+}
+
+static void exp13_run_ring3_pf_case(const char *label, uint32_t clear_flags,
+                                    uint32_t expected_err)
+{
+    struct pcb *const fault_pcb = proc_spawn_user(user_pf_probe_image(), 0U);
+    KASSERT(fault_pcb != NULL);
+    const uint32_t fault_pid = fault_pcb->pid;
+    const uint32_t fault_slot = fault_pcb->slot;
+    const uint32_t target_va = proc_user_base(fault_pcb) + PAGING_TEST_USER_FAULT_OFFSET;
+
+    sched_set_keep_zombie(fault_slot, true);
+
+    struct pcb *const sib_pcb = proc_spawn_user(user_hello_image(), 0U);
+    if (sib_pcb == NULL) {
+        if (proc_apply_event(fault_pcb, PROC_EV_KILL) == 0) {
+            sched_set_keep_zombie(fault_slot, false);
+            proc_free(fault_pcb);
+        }
+        PANIC("exp13_pf %s: sibling spawn failed", label);
+    }
+    const uint32_t sib_pid = sib_pcb->pid;
+    const uint32_t sib_slot = sib_pcb->slot;
+    KASSERT((sib_pid != fault_pid) && (sib_slot != fault_slot));
+    KASSERT((fault_pcb->state == (uint32_t)PROC_READY) &&
+            (sib_pcb->state == (uint32_t)PROC_READY));
+    kprintf("exp13_pf %s runnable: fault=(pid=%u,slot=%u) sib=(pid=%u,slot=%u)\n",
+            label, (unsigned int)fault_pid, (unsigned int)fault_slot,
+            (unsigned int)sib_pid, (unsigned int)sib_slot);
+
+    pte_t orig_pte = 0U;
+    pte_t mod_pte = 0U;
+    KASSERT(paging_test_modify_pte(target_va, clear_flags, 0U, &orig_pte, &mod_pte) == 0);
+    KASSERT((orig_pte & PTE_P) != 0U);
+    KASSERT((mod_pte & clear_flags) == 0U);
+
+    pf_test_reset_telemetry();
+    sched_run();
+
+    /* Never query exit status or fault telemetry on a non-zombie path. */
+    const volatile struct pcb *const vfault = fault_pcb;
+    if ((vfault->magic != PCB_MAGIC) ||
+        (vfault->pid != fault_pid) ||
+        (vfault->state != (uint32_t)PROC_ZOMBIE)) {
+        PANIC("exp13_pf %s: unexpected non-zombie fault state=%u pid=%u",
+              label, (unsigned int)vfault->state, (unsigned int)vfault->pid);
+    }
+
+    const volatile struct pcb *const vsib = sib_pcb;
+    if ((vsib->magic != 0U) || (vsib->state != (uint32_t)PROC_UNUSED)) {
+        PANIC("exp13_pf %s: sibling did not complete/reap in sched_run (state=%u)",
+              label, (unsigned int)vsib->state);
+    }
+
+    int fault_status = -1;
+    int sib_status = -1;
+    KASSERT(sched_take_exit_status(fault_pid, &fault_status));
+    KASSERT(fault_status == USER_STATUS_FAULT(EXP13_PF_VECTOR));
+    KASSERT(sched_take_exit_status(sib_pid, &sib_status));
+    KASSERT(sib_status == 0);
+
+    struct pf_test_telemetry tel;
+    KASSERT(pf_test_get_user_telemetry(&tel));
+    KASSERT(tel.valid && tel.is_user && !tel.recovered && (tel.count == 1U));
+    KASSERT((tel.pid == fault_pid) && (tel.slot == fault_slot));
+    KASSERT((tel.cr2 == target_va) && (tel.error_code == expected_err));
+
+    /* Restore and verify PTE before clearing pin; retain pin on failure. */
+    pte_t rb_pte = 0U;
+    if ((paging_test_restore_pte(target_va, orig_pte) != 0) ||
+        (paging_test_read_pte(target_va, &rb_pte) != 0) ||
+        (rb_pte != orig_pte)) {
+        PANIC("exp13_pf %s: PTE restore/readback failed (va=0x%08x)",
+              label, (unsigned int)target_va);
+    }
+
+    sched_set_keep_zombie(fault_slot, false);
+    proc_free(fault_pcb);
+    KASSERT(proc_slot(fault_slot)->state == (uint32_t)PROC_UNUSED);
+    KASSERT(proc_slot(sib_slot)->state == (uint32_t)PROC_UNUSED);
+
+    kprintf("exp13_pf %s: pid=%u slot=%u cr2=0x%08x err=0x%08x status=0x%04x sib_pid=%u sib_slot=%u sib_status=%d pte=0x%08x->0x%08x->0x%08x ok\n",
+            label, (unsigned int)fault_pid, (unsigned int)fault_slot,
+            (unsigned int)tel.cr2, (unsigned int)tel.error_code,
+            (unsigned int)fault_status, (unsigned int)sib_pid,
+            (unsigned int)sib_slot, sib_status, (unsigned int)orig_pte,
+            (unsigned int)mod_pte, (unsigned int)rb_pte);
+}
+
+#define EXP13_RODATA_WP_SEED   0x524F5750U
+#define EXP13_RODATA_WP_POISON 0xDEAD5750U
+
+static const volatile uint32_t s_rodata_wp_probe = EXP13_RODATA_WP_SEED;
+
+static void exp13_run_rodata_wp_probe(void)
+{
+    const uint32_t rodata_va = (uint32_t)(uintptr_t)&s_rodata_wp_probe;
+    const uint32_t rodata_start = (uint32_t)(uintptr_t)kernel_rodata_start;
+    const uint32_t rodata_end = (uint32_t)(uintptr_t)kernel_rodata_end;
+    KASSERT((hal_read_cr0() & (CR0_PG | CR0_WP)) == (CR0_PG | CR0_WP));
+    KASSERT((rodata_va >= rodata_start) && (rodata_va < rodata_end));
+    KASSERT(s_rodata_wp_probe == EXP13_RODATA_WP_SEED);
+
+    pf_test_reset_telemetry();
+    pf_test_arm_ring0_wp(rodata_va);
+    wp_probe_write((volatile uint32_t *)(uintptr_t)&s_rodata_wp_probe,
+                   EXP13_RODATA_WP_POISON);
+    pf_test_disarm_ring0_wp();
+
+    struct pf_test_telemetry tel;
+    KASSERT(pf_test_get_ring0_telemetry(&tel));
+    KASSERT(tel.valid && !tel.is_user && tel.recovered && (tel.count == 1U));
+    KASSERT(tel.cr2 == rodata_va);
+    KASSERT(tel.eip == (uint32_t)(uintptr_t)wp_probe_fault_site);
+    KASSERT(tel.error_code == EXP13_PF_ERR_R0_WP);
+    KASSERT(s_rodata_wp_probe == EXP13_RODATA_WP_SEED);
+
+    kprintf("exp13_pf rodata_wp: cr2=0x%08x eip=0x%08x err=0x%08x recovered=1 val=0x%08x ok\n",
+            (unsigned int)tel.cr2, (unsigned int)tel.eip,
+            (unsigned int)tel.error_code, (unsigned int)s_rodata_wp_probe);
+}
+
+void run_exp13_pf_suite(void)
+{
+    exp13_verify_allowlist();
+    exp13_run_ring0_wp_probe();
+    exp13_run_rodata_wp_probe();
+    exp13_run_ring3_pf_case("ring3_np", PTE_P, EXP13_PF_ERR_R3_NP);
+    exp13_run_ring3_pf_case("ring3_sup", PTE_U, EXP13_PF_ERR_R3_SUP);
+    kprintf("exp13_pf: ALL PASS\n");
 }
 #endif

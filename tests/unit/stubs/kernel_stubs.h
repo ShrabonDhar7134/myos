@@ -15,6 +15,18 @@ extern bool g_test_panic_hit;
 extern char g_test_panic_msg[256];
 extern char g_test_kprintf_buf[2048];
 extern uint32_t g_test_ticks;
+extern uint32_t g_test_cr0;
+extern uint32_t g_test_cr3;
+extern uint32_t g_test_cr4;
+extern bool g_test_irqs_enabled;
+extern int g_test_paging_asm_ret;
+extern uint32_t g_test_paging_asm_calls;
+extern bool g_test_paging_asm_skip_hw_update;
+extern uint32_t g_test_paging_post_cr0_mask_clear;
+extern uint32_t g_test_paging_post_cr3_xor;
+extern uint32_t g_test_paging_post_cr4_or;
+extern uint32_t g_test_invlpg_calls;
+extern uint32_t g_test_last_invlpg_va;
 
 void test_stubs_reset(void);
 void test_stubs_clear_kprintf(void);

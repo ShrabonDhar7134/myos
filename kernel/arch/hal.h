@@ -23,6 +23,11 @@ void hal_irq_restore(uint32_t flags);
 void hal_wait_for_interrupt(void);
 void hal_disable_fpu_simd(uint32_t *saved_cr0_out, uint32_t *saved_cr4_out);
 void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4);
+uint32_t hal_read_cr0(void);
+uint32_t hal_read_cr3(void);
+uint32_t hal_read_cr4(void);
+bool hal_irqs_enabled(void);
+void hal_invlpg(uint32_t va);
 
 void hal_serial_init(void);
 void hal_serial_putc(char c);

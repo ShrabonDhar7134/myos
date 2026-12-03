@@ -49,4 +49,20 @@ user_img_\name\()_size:
 #include "user_embed_preempt.inc"
 #endif
 
+#ifdef TEST_IPC_IMAGES
+#include "user_embed_ipc.inc"
+#endif
+
+#ifdef TEST_SYNC_IMAGES
+#include "user_embed_sync.inc"
+#endif
+
+#ifdef TEST_BANKER_IMAGES
+#include "user_embed_banker.inc"
+#endif
+
+#ifdef TEST_PF_IMAGES
+#include "user_embed_pf.inc"
+#endif
+
 .section .note.GNU-stack,"",@progbits

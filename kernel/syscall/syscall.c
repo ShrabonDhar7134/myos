@@ -16,12 +16,17 @@
 #include "core/pcb.h"
 #include "core/procevent.h"
 #include "core/sched.h"
+#include "ipc/ipc.h"
 #include "pit.h"
+#include "resource/banker.h"
+#include "sync/sync.h"
 #include "uaccess.h"
 #include "user.h"
 #include <myos/errno.h>
 #include <myos/procinfo.h>
 #include <myos/procstate.h>
+#include <myos/resource.h>
+#include <myos/sync.h>
 #include <myos/syscall.h>
 #include <myos/usermode.h>
 #include <stdbool.h>
@@ -46,11 +51,27 @@ struct syscall_entry {
     const char *name;
 };
 
+#ifdef TEST_BUILD
+static uintptr_t s_test_uspace_base = 0U;
+
+void syscall_test_set_uspace_base(uintptr_t base)
+{
+    s_test_uspace_base = base;
+}
+#endif
+
 static struct uspace caller_uspace(const struct syscall_ctx *ctx)
 {
     if ((ctx != NULL) && ctx->from_user) {
+#ifdef TEST_BUILD
+        const uintptr_t base = (s_test_uspace_base != 0U)
+                                   ? s_test_uspace_base
+                                   : (uintptr_t)proc_user_base(proc_current());
+#else
+        const uintptr_t base = (uintptr_t)proc_user_base(proc_current());
+#endif
         return (struct uspace){
-            .base = (uintptr_t)proc_user_base(proc_current()),
+            .base = base,
             .low = (uintptr_t)USER_CODE_OFFSET,
             .high = (uintptr_t)USER_SIZE
         };
@@ -265,19 +286,326 @@ static int32_t sys_waitpid_handler(const struct syscall_ctx *ctx,
                           (uintptr_t)args->arg[1], NULL, (int)args->arg[2]);
 }
 
+static int32_t sys_ipc_send_handler(const struct syscall_ctx *ctx,
+                                    const struct syscall_args *args)
+{
+    const struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (ctx->tf == NULL) ||
+        (p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        return -EPERM;
+    }
+
+    const struct uspace space = caller_uspace(ctx);
+    return ipc_send((uint32_t)args->arg[0], &space, (uintptr_t)args->arg[1],
+                    (size_t)args->arg[2], (uint32_t)args->arg[3]);
+}
+
+static int32_t sys_ipc_recv_handler(const struct syscall_ctx *ctx,
+                                    const struct syscall_args *args)
+{
+    const struct pcb *const p = proc_current();
+    if ((ctx == NULL) || !ctx->from_user || (ctx->tf == NULL) ||
+        (p == NULL) || (p->pid == 0U) || (p->state != (uint32_t)PROC_RUNNING)) {
+        return -EPERM;
+    }
+
+    const struct uspace space = caller_uspace(ctx);
+    return ipc_recv((uint32_t)args->arg[0], &space, (uintptr_t)args->arg[1],
+                    (size_t)args->arg[2], (uint32_t)args->arg[3]);
+}
+
+#ifdef TEST_BUILD
+static bool s_fail_next_sync_copyout = false;
+
+void syscall_test_fail_next_sync_copyout(bool fail)
+{
+    s_fail_next_sync_copyout = fail;
+}
+#endif
+
+static bool valid_user_syscall(const struct syscall_ctx *ctx)
+{
+    const struct pcb *const p = proc_current();
+    return (ctx != NULL) && ctx->from_user && (ctx->tf != NULL) &&
+           (p != NULL) && (p->magic == PCB_MAGIC) && (p->pid != 0U) &&
+           (p->slot > 0U) && (p->slot < MAX_PROCS) &&
+           (p->state == (uint32_t)PROC_RUNNING);
+}
+
+static int32_t sync_copyout_handle(const struct uspace *space, uintptr_t user_dst,
+                                   sync_handle_t handle)
+{
+#ifdef TEST_BUILD
+    if (s_fail_next_sync_copyout) {
+        s_fail_next_sync_copyout = false;
+        return -EFAULT;
+    }
+#endif
+    return copy_to_user(space, user_dst, &handle, sizeof(handle));
+}
+
+typedef int32_t (*sync_handle_op_t)(sync_handle_t handle);
+
+static int32_t dispatch_sync_handle_op(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args,
+                                       sync_handle_op_t op)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    return op((sync_handle_t)args->arg[0]);
+}
+
+static int32_t sys_mutex_create_handler(const struct syscall_ctx *ctx,
+                                        const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    const uintptr_t user_dst = (uintptr_t)args->arg[0];
+    uintptr_t linear = 0U;
+    if (uaccess_translate(&space, user_dst, sizeof(mutex_t), &linear) != 0) {
+        return -EFAULT;
+    }
+
+    mutex_t handle = SYNC_INVALID_HANDLE;
+    const int32_t rc = sync_mutex_create(&handle);
+    if (rc != 0) {
+        return rc;
+    }
+    const int32_t copy_rc = sync_copyout_handle(&space, user_dst, handle);
+    if (copy_rc != 0) {
+        sync_mutex_rollback(handle);
+        return copy_rc;
+    }
+    return 0;
+}
+
+static int32_t sys_mutex_destroy_handler(const struct syscall_ctx *ctx,
+                                         const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_mutex_destroy);
+}
+
+static int32_t sys_mutex_lock_handler(const struct syscall_ctx *ctx,
+                                      const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_mutex_lock);
+}
+
+static int32_t sys_mutex_trylock_handler(const struct syscall_ctx *ctx,
+                                         const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_mutex_trylock);
+}
+
+static int32_t sys_mutex_unlock_handler(const struct syscall_ctx *ctx,
+                                        const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_mutex_unlock);
+}
+
+static int32_t sys_sem_create_handler(const struct syscall_ctx *ctx,
+                                      const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    const uintptr_t user_dst = (uintptr_t)args->arg[0];
+    const uint32_t initial_count = args->arg[1];
+    uintptr_t linear = 0U;
+    if (uaccess_translate(&space, user_dst, sizeof(sem_t), &linear) != 0) {
+        return -EFAULT;
+    }
+
+    sem_t handle = SYNC_INVALID_HANDLE;
+    const int32_t rc = sync_sem_create(initial_count, &handle);
+    if (rc != 0) {
+        return rc;
+    }
+    const int32_t copy_rc = sync_copyout_handle(&space, user_dst, handle);
+    if (copy_rc != 0) {
+        sync_sem_rollback(handle);
+        return copy_rc;
+    }
+    return 0;
+}
+
+static int32_t sys_sem_destroy_handler(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_sem_destroy);
+}
+
+static int32_t sys_sem_wait_handler(const struct syscall_ctx *ctx,
+                                    const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_sem_wait);
+}
+
+static int32_t sys_sem_trywait_handler(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_sem_trywait);
+}
+
+static int32_t sys_sem_post_handler(const struct syscall_ctx *ctx,
+                                    const struct syscall_args *args)
+{
+    return dispatch_sync_handle_op(ctx, args, sync_sem_post);
+}
+
+#ifdef TEST_BUILD
+static int32_t sys_sync_test_op_handler(const struct syscall_ctx *ctx,
+                                        const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    return sync_test_op(args->arg[0], &space, args->arg[1], args->arg[2]);
+}
+#endif
+
+static int32_t copy_resource_vec(const struct uspace *space, uintptr_t user_vec,
+                                 size_t count, uint32_t dst[BANKER_NUM_RESOURCES])
+{
+    if (count != BANKER_NUM_RESOURCES) {
+        return -EINVAL;
+    }
+    return copy_from_user(space, dst, BANKER_NUM_RESOURCES * sizeof(uint32_t),
+                          user_vec, BANKER_NUM_RESOURCES * sizeof(uint32_t));
+}
+
+static int32_t sys_res_register_handler(const struct syscall_ctx *ctx,
+                                        const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    uint32_t max_vec[BANKER_NUM_RESOURCES];
+    const int32_t rc = copy_resource_vec(&space, (uintptr_t)args->arg[0],
+                                         (size_t)args->arg[1], max_vec);
+    if (rc != 0) {
+        return rc;
+    }
+    return banker_register(max_vec);
+}
+
+static int32_t sys_res_request_handler(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const uint32_t flags = args->arg[2];
+    if ((flags & ~BANKER_FLAGS_MASK) != 0U) {
+        return -EINVAL;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    uint32_t req_vec[BANKER_NUM_RESOURCES];
+    const int32_t rc = copy_resource_vec(&space, (uintptr_t)args->arg[0],
+                                         (size_t)args->arg[1], req_vec);
+    if (rc != 0) {
+        return rc;
+    }
+    return banker_request(req_vec, flags);
+}
+
+static int32_t sys_res_release_handler(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    uint32_t rel_vec[BANKER_NUM_RESOURCES];
+    const int32_t rc = copy_resource_vec(&space, (uintptr_t)args->arg[0],
+                                         (size_t)args->arg[1], rel_vec);
+    if (rc != 0) {
+        return rc;
+    }
+    return banker_release(rel_vec);
+}
+
+static int32_t sys_res_query_handler(const struct syscall_ctx *ctx,
+                                     const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    const uintptr_t user_dst = (uintptr_t)args->arg[0];
+    const size_t buf_len = (size_t)args->arg[1];
+    if (buf_len != sizeof(struct banker_query)) {
+        return -EINVAL;
+    }
+    uintptr_t linear = 0U;
+    if (uaccess_translate(&space, user_dst, buf_len, &linear) != 0) {
+        return -EFAULT;
+    }
+    struct banker_query q;
+    const int32_t rc = banker_query(&q);
+    if (rc != 0) {
+        return rc;
+    }
+    return copy_to_user(&space, user_dst, &q, sizeof(q));
+}
+
+#ifdef TEST_BUILD
+static int32_t sys_res_test_op_handler(const struct syscall_ctx *ctx,
+                                       const struct syscall_args *args)
+{
+    if (!valid_user_syscall(ctx)) {
+        return -EPERM;
+    }
+    const struct uspace space = caller_uspace(ctx);
+    return banker_test_op(args->arg[0], &space, args->arg[1], args->arg[2]);
+}
+#endif
+
 static const struct syscall_entry s_syscall_table[SYS_MAX] = {
-    [SYS_INVALID]  = {NULL, 0U, "invalid"},
-    [SYS_WRITE]    = {sys_write_handler, 3U, "write"},
-    [SYS_GETPID]   = {sys_getpid_handler, 0U, "getpid"},
-    [SYS_TICKS]    = {sys_ticks_handler, 0U, "ticks"},
-    [SYS_EXIT]     = {sys_exit_handler, 1U, "exit"},
-    [SYS_GETPPID]  = {sys_getppid_handler, 0U, "getppid"},
-    [SYS_PROCINFO] = {sys_procinfo_handler, 3U, "procinfo"},
-    [SYS_SLEEP]    = {sys_sleep_handler, 1U, "sleep"},
-    [SYS_YIELD]    = {sys_yield_handler, 0U, "yield"},
-    [SYS_FORK]     = {sys_fork_handler, 0U, "fork"},
-    [SYS_EXEC]     = {sys_exec_handler, 1U, "exec"},
-    [SYS_WAITPID]  = {sys_waitpid_handler, 3U, "waitpid"}
+    [SYS_INVALID]       = {NULL, 0U, "invalid"},
+    [SYS_WRITE]         = {sys_write_handler, 3U, "write"},
+    [SYS_GETPID]        = {sys_getpid_handler, 0U, "getpid"},
+    [SYS_TICKS]         = {sys_ticks_handler, 0U, "ticks"},
+    [SYS_EXIT]          = {sys_exit_handler, 1U, "exit"},
+    [SYS_GETPPID]       = {sys_getppid_handler, 0U, "getppid"},
+    [SYS_PROCINFO]      = {sys_procinfo_handler, 3U, "procinfo"},
+    [SYS_SLEEP]         = {sys_sleep_handler, 1U, "sleep"},
+    [SYS_YIELD]         = {sys_yield_handler, 0U, "yield"},
+    [SYS_FORK]          = {sys_fork_handler, 0U, "fork"},
+    [SYS_EXEC]          = {sys_exec_handler, 1U, "exec"},
+    [SYS_WAITPID]       = {sys_waitpid_handler, 3U, "waitpid"},
+    [SYS_IPC_SEND]      = {sys_ipc_send_handler, 4U, "ipc_send"},
+    [SYS_IPC_RECV]      = {sys_ipc_recv_handler, 4U, "ipc_recv"},
+    [SYS_MUTEX_CREATE]  = {sys_mutex_create_handler, 1U, "mutex_create"},
+    [SYS_MUTEX_DESTROY] = {sys_mutex_destroy_handler, 1U, "mutex_destroy"},
+    [SYS_MUTEX_LOCK]    = {sys_mutex_lock_handler, 1U, "mutex_lock"},
+    [SYS_MUTEX_TRYLOCK] = {sys_mutex_trylock_handler, 1U, "mutex_trylock"},
+    [SYS_MUTEX_UNLOCK]  = {sys_mutex_unlock_handler, 1U, "mutex_unlock"},
+    [SYS_SEM_CREATE]    = {sys_sem_create_handler, 2U, "sem_create"},
+    [SYS_SEM_DESTROY]   = {sys_sem_destroy_handler, 1U, "sem_destroy"},
+    [SYS_SEM_WAIT]      = {sys_sem_wait_handler, 1U, "sem_wait"},
+    [SYS_SEM_TRYWAIT]   = {sys_sem_trywait_handler, 1U, "sem_trywait"},
+    [SYS_SEM_POST]      = {sys_sem_post_handler, 1U, "sem_post"},
+#ifdef TEST_BUILD
+    [SYS_SYNC_TEST_OP]  = {sys_sync_test_op_handler, 3U, "sync_test_op"},
+#else
+    [SYS_SYNC_TEST_OP]  = {NULL, 0U, "sync_test_op"},
+#endif
+    [SYS_RES_REGISTER]  = {sys_res_register_handler, 2U, "res_register"},
+    [SYS_RES_REQUEST]   = {sys_res_request_handler, 3U, "res_request"},
+    [SYS_RES_RELEASE]   = {sys_res_release_handler, 2U, "res_release"},
+    [SYS_RES_QUERY]     = {sys_res_query_handler, 2U, "res_query"},
+#ifdef TEST_BUILD
+    [SYS_RES_TEST_OP]   = {sys_res_test_op_handler, 3U, "res_test_op"}
+#else
+    [SYS_RES_TEST_OP]   = {NULL, 0U, "res_test_op"}
+#endif
 };
 
 int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_out)
@@ -294,8 +622,28 @@ int32_t syscall_lookup_test(uint32_t num, const char **name_out, uint8_t *nargs_
     return 0;
 }
 
+#ifdef TEST_BUILD
+int32_t syscall_dispatch_ctx_test(uint32_t num, const struct syscall_ctx *ctx,
+                                  const uint32_t raw_args[6])
+{
+    if ((num == SYS_INVALID) || (num >= SYS_MAX) || (s_syscall_table[num].handler == NULL)) {
+        return -ENOSYS;
+    }
+    struct syscall_args args = {.arg = {0U, 0U, 0U, 0U, 0U, 0U}};
+    if (raw_args != NULL) {
+        for (uint32_t i = 0U; i < SYSCALL_MAX_ARGS; i++) {
+            args.arg[i] = raw_args[i];
+        }
+    }
+    return s_syscall_table[num].handler(ctx, &args);
+}
+#endif
+
 void syscall_dispatch(struct trapframe *tf)
 {
+    if (tf == NULL) {
+        return;
+    }
     const uint32_t num = tf->eax;
 
     if ((num == SYS_INVALID) || (num >= SYS_MAX) || (s_syscall_table[num].handler == NULL)) {

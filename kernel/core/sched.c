@@ -19,6 +19,9 @@
 #include "core/procevent.h"
 #include "panic.h"
 #include <myos/procstate.h>
+#if defined(TEST_IPC_CLEANUP) || defined(TEST_SYNC_CLEANUP) || defined(TEST_BANKER_CLEANUP)
+#include <myos/usermode.h>
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -38,7 +41,7 @@ static volatile bool s_need_resched = false;
 static struct sched_exit_record s_reaped[MAX_PROCS];
 static uint32_t s_reaped_seq = 1U;
 
-#ifdef TEST_USER_SUITE
+#if defined(TEST_USER_SUITE) || defined(TEST_EXP13_PF)
 static uint32_t s_keep_zombie_mask = 0U;
 
 void sched_set_keep_zombie(uint32_t slot, bool keep)
@@ -76,6 +79,148 @@ static void smash_first_blocked_canary(void)
             return;
         }
     }
+}
+#endif
+
+#ifdef TEST_IPC_CLEANUP
+static bool s_ipc_cleanup_armed = false;
+
+void sched_arm_ipc_cleanup_test(void)
+{
+    s_ipc_cleanup_armed = true;
+}
+
+static void kill_first_ipc_blocked(void)
+{
+    if (!s_ipc_cleanup_armed) {
+        return;
+    }
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const victim = proc_slot(i);
+        if ((victim->state == (uint32_t)PROC_BLOCKED) &&
+            ((victim->wait_reason == (uint32_t)PROC_WAIT_IPC_RECV) ||
+             (victim->wait_reason == (uint32_t)PROC_WAIT_IPC_SEND))) {
+            victim->exit_status = USER_STATUS_WATCHDOG;
+            (void)proc_apply_event(victim, PROC_EV_KILL);
+            s_ipc_cleanup_armed = false;
+            return;
+        }
+    }
+}
+#endif
+
+#ifdef TEST_SYNC_CLEANUP
+static enum sched_sync_cleanup_mode s_sync_cleanup_mode = SCHED_SYNC_CLEANUP_NONE;
+static bool s_sync_ready_saw_waiters = false;
+
+void sched_arm_sync_cleanup_test(enum sched_sync_cleanup_mode mode)
+{
+    s_sync_cleanup_mode = mode;
+    s_sync_ready_saw_waiters = false;
+}
+
+static uint32_t count_blocked_with_reason(enum proc_wait_reason reason)
+{
+    uint32_t n = 0U;
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        const struct pcb *const p = proc_slot(i);
+        if ((p->state == (uint32_t)PROC_BLOCKED) &&
+            (p->wait_reason == (uint32_t)reason)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static void handle_sync_cleanup_blocked_hook(void)
+{
+    if (s_sync_cleanup_mode == SCHED_SYNC_CLEANUP_SEM_READY) {
+        if (count_blocked_with_reason(PROC_WAIT_SEM) >= 2U) {
+            s_sync_ready_saw_waiters = true;
+        }
+        return;
+    }
+
+    enum proc_wait_reason target = PROC_WAIT_NONE;
+    if (s_sync_cleanup_mode == SCHED_SYNC_CLEANUP_MUTEX_BLOCKED) {
+        target = PROC_WAIT_MUTEX;
+    } else if (s_sync_cleanup_mode == SCHED_SYNC_CLEANUP_SEM_BLOCKED) {
+        target = PROC_WAIT_SEM;
+    } else {
+        return;
+    }
+
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const victim = proc_slot(i);
+        if ((victim->state == (uint32_t)PROC_BLOCKED) &&
+            (victim->wait_reason == (uint32_t)target)) {
+            victim->exit_status = USER_STATUS_WATCHDOG;
+            (void)proc_apply_event(victim, PROC_EV_KILL);
+            s_sync_cleanup_mode = SCHED_SYNC_CLEANUP_NONE;
+            return;
+        }
+    }
+}
+
+static bool maybe_kill_sync_ready_waiter(struct pcb *p)
+{
+    if ((s_sync_cleanup_mode == SCHED_SYNC_CLEANUP_SEM_READY) &&
+        s_sync_ready_saw_waiters && (p->slot > 1U) &&
+        (p->state == (uint32_t)PROC_READY)) {
+        p->exit_status = USER_STATUS_WATCHDOG;
+        (void)proc_apply_event(p, PROC_EV_KILL);
+        s_sync_cleanup_mode = SCHED_SYNC_CLEANUP_NONE;
+        s_sync_ready_saw_waiters = false;
+        return true;
+    }
+    return false;
+}
+#endif
+
+#ifdef TEST_BANKER_CLEANUP
+static enum sched_banker_cleanup_mode s_banker_cleanup_mode = SCHED_BANKER_CLEANUP_NONE;
+static uint32_t s_banker_ready_target_pid = 0U;
+
+void sched_arm_banker_cleanup_test(enum sched_banker_cleanup_mode mode)
+{
+    s_banker_cleanup_mode = mode;
+    s_banker_ready_target_pid = 0U;
+}
+
+static void handle_banker_cleanup_blocked_hook(void)
+{
+    if (s_banker_cleanup_mode == SCHED_BANKER_CLEANUP_NONE) {
+        return;
+    }
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        struct pcb *const victim = proc_slot(i);
+        if ((victim->state == (uint32_t)PROC_BLOCKED) &&
+            (victim->wait_reason == (uint32_t)PROC_WAIT_BANKER)) {
+            if (s_banker_cleanup_mode == SCHED_BANKER_CLEANUP_PREGRANT_READY) {
+                s_banker_ready_target_pid = victim->pid;
+                return;
+            }
+            victim->exit_status = USER_STATUS_WATCHDOG;
+            (void)proc_apply_event(victim, PROC_EV_KILL);
+            s_banker_cleanup_mode = SCHED_BANKER_CLEANUP_NONE;
+            return;
+        }
+    }
+}
+
+static bool maybe_kill_banker_ready_waiter(struct pcb *p)
+{
+    if ((s_banker_cleanup_mode == SCHED_BANKER_CLEANUP_PREGRANT_READY) &&
+        (s_banker_ready_target_pid != 0U) &&
+        (p->pid == s_banker_ready_target_pid) &&
+        (p->state == (uint32_t)PROC_READY)) {
+        p->exit_status = USER_STATUS_WATCHDOG;
+        (void)proc_apply_event(p, PROC_EV_KILL);
+        s_banker_cleanup_mode = SCHED_BANKER_CLEANUP_NONE;
+        s_banker_ready_target_pid = 0U;
+        return true;
+    }
+    return false;
 }
 #endif
 
@@ -165,7 +310,7 @@ static void reap_kernel_zombies(void)
             struct pcb *const p = proc_slot(i);
             if ((p->state == (uint32_t)PROC_ZOMBIE) && (p->ppid == 0U)) {
                 record_reaped_status(p->pid, p->exit_status);
-#ifdef TEST_USER_SUITE
+#if defined(TEST_USER_SUITE) || defined(TEST_EXP13_PF)
                 if ((s_keep_zombie_mask & (1U << i)) != 0U) {
                     continue;
                 }
@@ -211,6 +356,16 @@ void sched_run(void)
             struct pcb *const p = proc_slot((uint32_t)next_slot);
             s_last_slot = (uint32_t)next_slot;
 
+#ifdef TEST_SYNC_CLEANUP
+            if (maybe_kill_sync_ready_waiter(p)) {
+                continue;
+            }
+#endif
+#ifdef TEST_BANKER_CLEANUP
+            if (maybe_kill_banker_ready_waiter(p)) {
+                continue;
+            }
+#endif
             (void)proc_apply_event(p, PROC_EV_DISPATCH);
             proc_activate(p);
             s_running_user = p;
@@ -228,6 +383,30 @@ void sched_run(void)
         if (has_blocked_process(table)) {
 #ifdef TEST_SCHED_SMASH
             smash_first_blocked_canary();
+#endif
+#ifdef TEST_IPC_CLEANUP
+            kill_first_ipc_blocked();
+            reap_kernel_zombies();
+            if (!has_blocked_process(table) &&
+                (sched_pick_next(table, MAX_PROCS, s_last_slot) <= 0)) {
+                break;
+            }
+#endif
+#ifdef TEST_SYNC_CLEANUP
+            handle_sync_cleanup_blocked_hook();
+            reap_kernel_zombies();
+            if (!has_blocked_process(table) &&
+                (sched_pick_next(table, MAX_PROCS, s_last_slot) <= 0)) {
+                break;
+            }
+#endif
+#ifdef TEST_BANKER_CLEANUP
+            handle_banker_cleanup_blocked_hook();
+            reap_kernel_zombies();
+            if (!has_blocked_process(table) &&
+                (sched_pick_next(table, MAX_PROCS, s_last_slot) <= 0)) {
+                break;
+            }
 #endif
             /*
              * ADR-022 (K3): sti sets IF after the next instruction (hlt),

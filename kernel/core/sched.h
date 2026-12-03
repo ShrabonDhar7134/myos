@@ -32,11 +32,33 @@ void sched_maybe_preempt(const struct trapframe *tf);
 
 bool sched_take_exit_status(uint32_t pid, int *status_out);
 
-#ifdef TEST_USER_SUITE
+#if defined(TEST_USER_SUITE) || defined(TEST_EXP13_PF)
 void sched_set_keep_zombie(uint32_t slot, bool keep);
 #endif
 #ifdef TEST_SCHED_SMASH
 void sched_arm_smash_test(void);
+#endif
+#ifdef TEST_IPC_CLEANUP
+void sched_arm_ipc_cleanup_test(void);
+#endif
+#ifdef TEST_SYNC_CLEANUP
+enum sched_sync_cleanup_mode {
+    SCHED_SYNC_CLEANUP_NONE          = 0U,
+    SCHED_SYNC_CLEANUP_MUTEX_BLOCKED = 1U,
+    SCHED_SYNC_CLEANUP_SEM_BLOCKED   = 2U,
+    SCHED_SYNC_CLEANUP_SEM_READY     = 3U
+};
+
+void sched_arm_sync_cleanup_test(enum sched_sync_cleanup_mode mode);
+#endif
+#ifdef TEST_BANKER_CLEANUP
+enum sched_banker_cleanup_mode {
+    SCHED_BANKER_CLEANUP_NONE           = 0U,
+    SCHED_BANKER_CLEANUP_BLOCKED        = 1U,
+    SCHED_BANKER_CLEANUP_PREGRANT_READY = 2U
+};
+
+void sched_arm_banker_cleanup_test(enum sched_banker_cleanup_mode mode);
 #endif
 
 #endif /* MYOS_CORE_SCHED_H */

@@ -209,6 +209,39 @@ static void test_invariants(void)
     EXPECT_PANIC(proc_check_invariants());
     assert(strstr(g_test_panic_msg, "I3") != NULL);
 
+    /* I3d: PROC_WAIT_MUTEX / PROC_WAIT_SEM / PROC_WAIT_BANKER valid with wait_pid == 0, PANIC if wait_pid != 0 or out of range */
+    test_stubs_reset();
+    proc_init();
+    struct pcb *const i3d = proc_alloc("i3d", 0U);
+    assert(i3d != NULL);
+    (void)proc_apply_event(i3d, PROC_EV_ADMIT);
+    (void)proc_apply_event(i3d, PROC_EV_DISPATCH);
+    i3d->wait_reason = (uint32_t)PROC_WAIT_MUTEX;
+    i3d->wait_pid = 0;
+    assert(proc_apply_event(i3d, PROC_EV_BLOCK) == (int)PROC_BLOCKED);
+    assert(proc_apply_event(i3d, PROC_EV_WAKE) == (int)PROC_READY);
+    assert(proc_apply_event(i3d, PROC_EV_DISPATCH) == (int)PROC_RUNNING);
+    i3d->wait_reason = (uint32_t)PROC_WAIT_SEM;
+    i3d->wait_pid = 0;
+    assert(proc_apply_event(i3d, PROC_EV_BLOCK) == (int)PROC_BLOCKED);
+    assert(proc_apply_event(i3d, PROC_EV_WAKE) == (int)PROC_READY);
+    assert(proc_apply_event(i3d, PROC_EV_DISPATCH) == (int)PROC_RUNNING);
+    i3d->wait_reason = (uint32_t)PROC_WAIT_BANKER;
+    i3d->wait_pid = 0;
+    assert(proc_apply_event(i3d, PROC_EV_BLOCK) == (int)PROC_BLOCKED);
+    i3d->wait_pid = 7;
+    EXPECT_PANIC(proc_check_invariants());
+    assert(strstr(g_test_panic_msg, "I3") != NULL);
+
+    test_stubs_reset();
+    proc_init();
+    struct pcb *const i3e = proc_alloc("i3e", 0U);
+    assert(i3e != NULL);
+    i3e->wait_reason = (uint32_t)PROC_WAIT_BANKER + 1U;
+    proc_test_force_state(i3e, PROC_BLOCKED);
+    EXPECT_PANIC(proc_check_invariants());
+    assert(strstr(g_test_panic_msg, "I3") != NULL);
+
     /* I4: ZOMBIE is current */
     test_stubs_reset();
     proc_init();

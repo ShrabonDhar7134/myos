@@ -61,7 +61,6 @@ typedef int32_t clockid_t;
 #define ENXIO        6
 #define E2BIG        7
 #define ENOEXEC      8
-#define EAGAIN      11
 #define EACCES      13
 #define ENOTBLK     15
 #define EBUSY       16

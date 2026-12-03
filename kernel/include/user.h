@@ -71,6 +71,21 @@ const struct user_image *user_preempt_worker_image(void);
 const struct user_image *user_preempt_mix_image(void);
 const struct user_image *user_preempt_hog_image(void);
 #endif
+#ifdef TEST_IPC_IMAGES
+const struct user_image *user_ipcdemo_image(void);
+const struct user_image *user_ipc_victim_image(void);
+#endif
+#ifdef TEST_SYNC_IMAGES
+const struct user_image *user_syncdemo_image(void);
+const struct user_image *user_synccleanup_image(void);
+#endif
+#ifdef TEST_BANKER_IMAGES
+const struct user_image *user_bankerdemo_image(void);
+const struct user_image *user_bankercleanup_image(void);
+#endif
+#ifdef TEST_PF_IMAGES
+const struct user_image *user_pf_probe_image(void);
+#endif
 #ifdef TEST_BUILD
 void user_images_set_test_override(const struct user_image *img);
 #endif

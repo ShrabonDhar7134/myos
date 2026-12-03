@@ -932,3 +932,108 @@ Implement **Design C — Deferred Scheduling at Interrupt Return, Restricted to 
 - `kernel/drivers/pit.c`, `kernel/arch/x86/irq.c`
 - `kernel/core/pcb.c`, `docs/EXP09-SCHEDULER.md`
 
+---
+
+## ADR-026: Kernel Synchronization Primitives, Shared Wait Queues, and Opaque Handles (Exercise 11a)
+
+## Status
+Accepted
+
+## Context
+MyOS needs sleeping kernel mutexes and counting semaphores integrated with the uniprocessor `IF=0` kernel execution model (`ADR-022`), table-driven PCB state machine (`ADR-018`), and disjoint 1 MiB Ring-3 memory sandboxes (`ADR-013`). Replicating `{slot, pid}` FIFO queue code separately for IPC and synchronization would duplicate critical waiter validation logic.
+
+## Decision
+1. **Shared generic wait queues (`kernel/core/waitq.[ch]`)**: Extract `{slot, pid}` FIFO queue operations (`kwaitq_*`, `kwaitq_wake_one` with nullable `struct pcb **woken_out`, `kwaitq_wake_all`) for shared use by IPC and kernel synchronization without introducing backwards dependencies.
+2. **Scheduler encapsulation (`proc_block_current`)**: Extend `enum proc_wait_reason` (`PROC_WAIT_MUTEX`, `PROC_WAIT_SEM`) and invariant `I3` in `pcb.c`; route all blocking from `sync.c` through `proc_block_current()` in `pcb.c` so `sched()` stays confined to approved callers (`check-sched-rules.sh`).
+3. **Mutex direct ownership handoff & permanent poisoning**: `kmutex_unlock()` transfers ownership directly to the oldest eligible FIFO waiter while keeping `locked = true` (`zero` barging window); recursive acquisition returns `-EDEADLK`; dying owners (`RUNNING` or post-handoff `READY`) permanently poison the mutex, wake all blocked waiters into `pending`, and cause `-EOWNERDEAD` returns without recovery.
+4. **Counting semaphore `S1–S3` pending-reservation model**: Track woken unconsumed waiters in `pending` (`pending.len <= count`, `waiters.len > 0 ==> count == pending.len`, newcomers allowed only when `count > pending.len`) with FIFO wakeup selection, anti-barging, and exact-once token redistribution via `sync_on_proc_exit()`.
+5. **Generation-tagged global opaque handles**: Allocate mutexes (`16`) and semaphores (`16`) from static tables encoded as `[type:4][gen:20][slot:8]`, retiring slots permanently at `SYNC_MAX_GEN` (`0xFFFFFU`) and offering copyout-failure rollback helpers (`sync_*_rollback`). Handles are globally accessible across Ring-3 processes until Phase B per-process capability ACLs.
+
+## References
+- `kernel/core/waitq.h`, `kernel/core/waitq.c`
+- `kernel/sync/sync.h`, `kernel/sync/sync.c`
+- `include/myos/sync.h`, `include/myos/errno.h`
+- `kernel/core/pcb.h`, `kernel/core/pcb.c`
+- `docs/EXP11-SYNC.md`
+
+---
+
+## ADR-027: Syscall 24 (`SYS_SYNC_TEST_OP`) Test-Only Shared State Instead of General Shared Memory (Exercise 11b)
+
+## Status
+Accepted
+
+## Context
+Every Ring-3 process in MyOS currently executes inside a disjoint 1 MiB segmented memory slot (`ADR-013`) until paging/shared memory in Experiment 13. Independent forked Ring-3 workers therefore cannot read or write common user-space counters or event logs directly to prove mutex mutual exclusion, lost-update races, semaphore concurrency bounds, or FIFO acquisition order.
+
+## Decision
+1. **Narrow `TEST_BUILD`-only test syscall (`SYS_SYNC_TEST_OP = 24`)**: Provide a small fixed-size shared test counter, active-worker gauge, and 32-entry FIFO log inside `#ifdef TEST_BUILD` in `kernel/sync/sync.c` without using mutexes or semaphores internally.
+2. **Production exclusion**: Production builds leave `s_syscall_table[SYS_SYNC_TEST_OP].handler == NULL`, always returning `-ENOSYS` and omitting all shared test globals, cleanup kill hooks, and test user binaries.
+3. **No general shared memory / no user kill syscall**: Defer shared memory until paging (`Experiment 13`) and keep process-death verification confined to `#ifdef TEST_SYNC_CLEANUP` kernel hooks (`kernel/core/sched.c`).
+
+## References
+- `include/myos/syscall.h`, `include/myos/sync.h`
+- `kernel/syscall/syscall.c`, `kernel/sync/sync.c`, `kernel/core/sched.c`
+- `user/tests/syncdemo.c`, `user/tests/synccleanup.c`, `docs/EXP11-SYNC.md`
+
+---
+
+## ADR-028: Kernel Banker's Algorithm Subsystem, Pre-Grant State, and Query Privacy (Experiment 12)
+
+## Status
+Accepted
+
+## Context
+Experiment 12 requires deadlock-avoidance resource management via Banker's Algorithm across up to 15 user processes and three abstract resource classes (`R0..R2`), integrated with MyOS's 112-byte static PCB layout (`_Static_assert(sizeof(struct pcb) == 112)`), uniprocessor `IF=0` concurrency (`ADR-022`), table-driven process state machine (`ADR-018`), and shared FIFO wait queues (`kernel/core/waitq.[ch]`, `ADR-026`). Blocking requests that succeed asynchronously when another process releases resources or exits must neither lose their request parameters nor allocate resources twice upon syscall resumption, and production queries must not leak other processes' claims or allocations.
+
+## Decision
+1. **Kernel-private subsystem separate from `struct pcb` (`kernel/resource/banker.[ch]`):** Store `Total[3]`, `Available[3]`, per-slot `{registered, pid, max[3], allocation[3], need[3], req_state, pending_pid, pending_req[3]}`, and a shared `struct kwaitq waiters` inside `struct banker_state` so `sizeof(struct pcb) == 112` and all PCB offsets remain untouched. Kernel slot `0` (PID `0`) never participates.
+2. **Explicit opt-in blocking (`BANKER_FLAG_BLOCK`) & pre-grant state (`BANKER_REQ_GRANTED`):** Requests exceeding `Need` fail immediately with `-EINVAL`. Valid requests that are unavailable or unsafe return `-EAGAIN` / `-EDEADLK` unless `BANKER_FLAG_BLOCK` is set. When `banker_retry_waiters_locked()` finds an eligible FIFO waiter whose tentative allocation passes the non-mutating safety check, it commits the allocation immediately under `IF=0`, sets `req_state = BANKER_REQ_GRANTED`, removes the waiter from `kwaitq`, and wakes the PCB via `proc_apply_event(p, PROC_EV_WAKE)` (`PROC_WAIT_BANKER`). Resuming inside `banker_request_locked()` recognizes `BANKER_REQ_GRANTED` and returns `0` without double-allocating; if killed while `PROC_READY` before returning to user mode, `banker_on_proc_exit()` reclaims `Allocation` once.
+3. **Selective FIFO retry:** Scan `s_banker.waiters` in FIFO arrival order against the progressively updated `Available` vector, leaving unavailable/unsafe requests queued while allowing smaller eligible requests behind them to proceed (noting possible starvation of large requests under continuous small-request traffic).
+4. **Lifecycle integration:** `fork()` leaves the child unregistered; successful `exec()` calls `banker_on_proc_exec()` only after `proc_load_user_image()` succeeds; transitions to `PROC_ZOMBIE` and `PROC_UNUSED` call idempotent `banker_on_proc_exit()`.
+5. **Query privacy & `TEST_BUILD` separation:** Production `SYS_RES_QUERY` (28) returns `struct banker_query` containing only global `Total`/`Available` and the caller's own registration/vectors. Full matrix inspection (`RES_TEST_OP_SNAPSHOT`) is gated behind `SYS_RES_TEST_OP` (29), which compiles only under `TEST_BUILD` and returns `-ENOSYS` in production (`ADR-027` pattern).
+
+## Consequences
+### Positive
+- Zero bloat or ABI breakage in `struct pcb`, zero unchecked user pointers retained across `sched()`, and zero double-allocation races on wakeup.
+- Reuses `kwaitq`, `proc_block_current()`, `proc_apply_event()`, `ksafe.h`, and `uaccess` without duplicating synchronization or scheduling primitives.
+
+### Negative
+- Large blocked requests can starve behind continuous smaller safe requests; manages only the three abstract Banker resource classes (not mutexes, semaphores, IPC, or `waitpid`).
+
+## References
+- `include/myos/resource.h`, `include/myos/syscall.h`
+- `kernel/resource/banker.h`, `kernel/resource/banker.c`
+- `kernel/core/pcb.c`, `kernel/core/user.c`, `kernel/syscall/syscall.c`
+- `tests/unit/test_banker.c`, `user/tests/bankerdemo.c`, `user/tests/bankercleanup.c`
+- `docs/EXP12-RESOURCE-ALLOC.md`
+
+---
+
+## ADR-029: 32-Bit Identity-Mapped Paging Activation Before Interrupt Enable and `PMM-MAP-1` (Experiment 13 M2.1–M2.2)
+
+## Status
+Accepted
+
+## Context
+Experiment 13 transitions MyOS from unpaged protected mode (`CR0.PG=0`, `CR0.WP=0`) to 32-bit non-PAE 4 KiB paging (`CR0.PG=1`, `CR0.WP=1`, `CR4.PSE=0`, `CR4.PAE=0`) while preserving GDT-segmented Ring-3 process slots (`ADR-013`), existing kernel stacks in `.bss`, VGA at `0xB8000`, the `UACCESS_LOW..UACCESS_HIGH` + canary window (`0x00200000..0x00300FFF`), and all Experiment 3–12 boot invariants. Enabling paging before a general direct physical map (M3) exists also creates a hazard if kernel code dereferences arbitrary PMM-returned `paddr_t` values once `CR0.PG=1`.
+
+## Decision
+1. **Static 6-frame pre-2 MiB identity map (`kernel/mm/paging.[ch]`):** Validate and reserve `[0x00200000, 0x00301000)` and `[0x00400000, 0x01300000)` atomically before reserving either, then allocate `1` PD + `5` PTs (`FRAME_ROLE_KERNEL_PT`, `PMM_OWNER_KERNEL`) strictly within `[ALIGN_UP(__kernel_end), 0x00200000)`, zeroing and self-mapping all 6 frames (`PDE[0]` supervisor RW, `PDE[1..4]` user RW, null page and `0x00301000–0x003FFFFF` / `0x01300000+` guard regions absent).
+2. **Host-testable `struct paging_ops` abstraction:** All shared builder/lookup logic accesses frame buffers exclusively through `paging_ops->phys_to_ptr` rather than casting `paddr_t` integers to pointers, enabling ASan/UBSan verification on 64-bit hosts (`tests/unit/test_paging.c`).
+3. **`PMM-MAP-1` enforcement (no general `phys_to_virt` in M2):** Keep pre-paging identity translation private inside `paging.c` and refuse both `paging_kernel_phys_to_ptr()` and `paging_build_kernel_pd_default()` once `CR0.PG != 0`. General post-paging physical-frame access is deferred to M3's direct map.
+4. **Activation point & assembly sequence (`kernel/arch/x86/paging_enable.S`):** Call `paging_init((paddr_t)(uintptr_t)__kernel_end)` in `kmain()` after `pit_init()` and immediately before `hal_irq_enable()` while `IF=0`. `paging_enable_asm()` verifies preconditions, clears `CR4.PSE|CR4.PAE`, loads `CR3`, sets `CR0.PG|CR0.WP` preserving unrelated bits (`0x00000011 -> 0x80010011`), and executes `ljmp $GDT_KERNEL_CS, ...` to serialize instruction fetch. Post-activation HAL reads verify `CR0`, `CR3`, and `CR4` and halt safely on mismatch without attempting an unsafe paging disable.
+
+## Consequences
+### Positive
+- Zero-churn transition: all existing kernel `.text`/`.rodata`/`.data`/`.bss`, stacks, GDT, IDT, TSS, VGA, syscalls, and segmented user processes continue running unchanged with `CR0.PG=1, CR0.WP=1`.
+- Strict guard-region and null-page unmapping verified before hardware activation.
+
+### Negative / Deferred Limitations
+- Post-reservation PD/PT allocation failure leaves the two legacy ranges `PMM_STATE_RESERVED` (non-retryable single-shot boot contract).
+- Dynamic post-paging page-table allocation, runtime `#PF` fault/WP tests (M2.3), per-process page directories, and W^X kernel permissions remain deferred to later milestones.
+
+## References
+- `kernel/include/mm.h`, `kernel/mm/paging.h`, `kernel/mm/paging.c`
+- `kernel/arch/x86/paging_enable.S`, `kernel/arch/hal.h`, `kernel/arch/x86/hal.c`
+- `kernel/core/main.c`, `tests/unit/test_paging.c`, `docs/EXP13-PAGING.md`

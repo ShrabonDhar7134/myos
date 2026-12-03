@@ -261,6 +261,13 @@ detect_e820:
     movl $0, BOOTINFO_ADDR + BOOTINFO_OFF_E820_COUNT
     movl $0, BOOTINFO_ADDR + BOOTINFO_OFF_RESERVED
 
+    /* Zero e820_entry_sizes[0..63] (16 dwords) */
+    movw $(BOOTINFO_ADDR + BOOTINFO_OFF_ENTRY_SIZES), %di
+    movw $(E820_MAX_ENTRIES / 4), %cx
+    xorl %eax, %eax
+    cld
+    rep stosl
+
     xorl %ebx, %ebx
     xorw %bp, %bp
     movw $(BOOTINFO_ADDR + BOOTINFO_OFF_ENTRIES), %di
@@ -269,8 +276,13 @@ e820_loop:
     cmpw $E820_MAX_ENTRIES, %bp
     jge e820_done
 
-    /* Default ACPI 3.0 attribute (offset 20) to 1 in case BIOS returns 20 bytes */
-    movl $1, %es:E820_OFF_ACPI(%di)
+    /* Zero entire 24-byte E820 entry buffer before BIOS call (acpi_ext starts at 0) */
+    movl $0, %es:0(%di)
+    movl $0, %es:4(%di)
+    movl $0, %es:8(%di)
+    movl $0, %es:12(%di)
+    movl $0, %es:16(%di)
+    movl $0, %es:20(%di)
 
     movl $E820_FUNC, %eax
     movl $E820_SMAP_MAGIC, %edx
@@ -285,9 +297,15 @@ e820_loop:
     cmpl $E820_SMAP_MAGIC, %eax
     jne e820_fail
 
-    /* Skip empty/short entries; accept 20- or 24-byte responses */
-    cmpl $20, %ecx
+    /* Accept only 20..24-byte E820 responses; reject <20 or >24 */
+    cmpl $E820_MIN_ENTRY_SIZE, %ecx
     jb e820_next_check
+    cmpl $E820_ENTRY_SIZE, %ecx
+    ja e820_next_check
+
+    /* Record exact BIOS-returned entry size in e820_entry_sizes[bp] */
+    movw %bp, %si
+    movb %cl, BOOTINFO_ADDR + BOOTINFO_OFF_ENTRY_SIZES(%si)
 
     incw %bp
     addw $E820_ENTRY_SIZE, %di

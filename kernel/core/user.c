@@ -16,6 +16,7 @@
 #include "ksafe.h"
 #include "kstring.h"
 #include "panic.h"
+#include "resource/banker.h"
 #include "uaccess.h"
 #include <myos/errno.h>
 #include <myos/usermode.h>
@@ -249,6 +250,7 @@ int32_t proc_exec_impl(struct trapframe *tf, const struct user_image *img,
         return rc;
     }
 
+    banker_on_proc_exec(cur->slot, cur->pid);
     proc_set_name(cur, (img->name != NULL) ? img->name : "user");
     init_user_trapframe(tf, cur->aspace.entry_offset, cur->aspace.initial_user_esp);
     hal_irq_restore(irq_flags);

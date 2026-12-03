@@ -150,6 +150,21 @@ EXP08B3_WAITDEMO_IMAGE    := $(BUILD_DIR)/myos_exp08b3_waitdemo.img
 EXP09_PREEMPT_IMAGE       := $(BUILD_DIR)/myos_exp09_preempt.img
 EXP09_MIX_IMAGE           := $(BUILD_DIR)/myos_exp09_mix.img
 
+# Exp10 test images (ipcdemo, cleanup)
+EXP10_IPCDEMO_IMAGE       := $(BUILD_DIR)/myos_exp10_ipcdemo.img
+EXP10_CLEANUP_IMAGE       := $(BUILD_DIR)/myos_exp10_cleanup.img
+
+# Exp11 test images (syncdemo, synccleanup)
+EXP11_SYNCDEMO_IMAGE      := $(BUILD_DIR)/myos_exp11_syncdemo.img
+EXP11_CLEANUP_IMAGE       := $(BUILD_DIR)/myos_exp11_synccleanup.img
+
+# Exp12 test images (bankerdemo, bankercleanup)
+EXP12_BANKERDEMO_IMAGE    := $(BUILD_DIR)/myos_exp12_bankerdemo.img
+EXP12_CLEANUP_IMAGE       := $(BUILD_DIR)/myos_exp12_bankercleanup.img
+
+# Exp13 M2.3 test image (#PF / CR0.WP verification)
+EXP13_PF_IMAGE            := $(BUILD_DIR)/myos_exp13_pf.img
+
 # Default target
 .PHONY: all
 all: $(EXP03_IMAGE)
@@ -363,6 +378,10 @@ USER_EMBED_FORK_INC  := $(USER_BUILD)/user_embed_fork.inc
 USER_EMBED_EXEC_INC    := $(USER_BUILD)/user_embed_exec.inc
 USER_EMBED_WAIT_INC    := $(USER_BUILD)/user_embed_wait.inc
 USER_EMBED_PREEMPT_INC := $(USER_BUILD)/user_embed_preempt.inc
+USER_EMBED_IPC_INC     := $(USER_BUILD)/user_embed_ipc.inc
+USER_EMBED_SYNC_INC    := $(USER_BUILD)/user_embed_sync.inc
+USER_EMBED_BANKER_INC  := $(USER_BUILD)/user_embed_banker.inc
+USER_EMBED_PF_INC      := $(USER_BUILD)/user_embed_pf.inc
 
 USER_ASM_EVIL_NAMES := evil_cli evil_out evil_seg evil_kmem evil_edge \
                        evil_int21 evil_div0 evil_stack evil_loop
@@ -372,6 +391,10 @@ USER_FORK_NAMES     := forkdemo fork_stress
 USER_EXEC_NAMES     := execdemo exec_target
 USER_WAIT_NAMES     := waitdemo
 USER_PREEMPT_NAMES  := preempt_worker preempt_mix preempt_hog
+USER_IPC_NAMES      := ipcdemo ipc_victim
+USER_SYNC_NAMES     := syncdemo synccleanup
+USER_BANKER_NAMES   := bankerdemo bankercleanup
+USER_PF_NAMES       := pf_probe
 USER_EVIL_NAMES     := $(USER_ASM_EVIL_NAMES) evil_syscalls evil_procinfo evil_sleep
 USER_EVIL_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
 USER_EVIL_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_EVIL_NAMES) $(USER_FPU_NAMES))
@@ -385,8 +408,16 @@ USER_WAIT_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_WAIT_NAMES))
 USER_WAIT_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_WAIT_NAMES))
 USER_PREEMPT_ELFS   := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_PREEMPT_NAMES))
 USER_PREEMPT_BINS   := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_PREEMPT_NAMES))
+USER_IPC_ELFS       := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_IPC_NAMES))
+USER_IPC_BINS       := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_IPC_NAMES))
+USER_SYNC_ELFS      := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_SYNC_NAMES))
+USER_SYNC_BINS      := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_SYNC_NAMES))
+USER_BANKER_ELFS    := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_BANKER_NAMES))
+USER_BANKER_BINS    := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_BANKER_NAMES))
+USER_PF_ELFS        := $(patsubst %,$(USER_BUILD)/%.elf,$(USER_PF_NAMES))
+USER_PF_BINS        := $(patsubst %,$(USER_BUILD)/%.bin,$(USER_PF_NAMES))
 
-.SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_STATEDEMO_ELF) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS) $(USER_FORK_ELFS) $(USER_EXEC_ELFS) $(USER_WAIT_ELFS) $(USER_PREEMPT_ELFS)
+.SECONDARY: $(USER_HELLO_ELF) $(USER_PSDEMO_ELF) $(USER_STATEDEMO_ELF) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS) $(USER_FORK_ELFS) $(USER_EXEC_ELFS) $(USER_WAIT_ELFS) $(USER_PREEMPT_ELFS) $(USER_IPC_ELFS) $(USER_SYNC_ELFS) $(USER_BANKER_ELFS) $(USER_PF_ELFS)
 
 $(USER_CRT0_OBJ): $(USER_DIR)/libmyos/crt0.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -510,6 +541,48 @@ $(USER_BUILD)/preempt_mix.o: $(USER_DIR)/tests/preempt_mix.c $(USER_DIR)/include
 $(USER_BUILD)/preempt_mix.elf: $(USER_LIB_OBJS) $(USER_BUILD)/preempt_mix.o $(USER_LDS) | $(BUILD_DIR)
 	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/preempt_mix.o 2>&1 | tee -a $(BUILD_DIR)/build.log
 
+$(USER_BUILD)/ipcdemo.o: $(USER_DIR)/tests/ipcdemo.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/ipcdemo.elf: $(USER_LIB_OBJS) $(USER_BUILD)/ipcdemo.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/ipcdemo.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/ipc_victim.o: $(USER_DIR)/tests/ipc_victim.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/ipc_victim.elf: $(USER_LIB_OBJS) $(USER_BUILD)/ipc_victim.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/ipc_victim.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/syncdemo.o: $(USER_DIR)/tests/syncdemo.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/syncdemo.elf: $(USER_LIB_OBJS) $(USER_BUILD)/syncdemo.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/syncdemo.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/synccleanup.o: $(USER_DIR)/tests/synccleanup.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/synccleanup.elf: $(USER_LIB_OBJS) $(USER_BUILD)/synccleanup.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/synccleanup.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/bankerdemo.o: $(USER_DIR)/tests/bankerdemo.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/bankerdemo.elf: $(USER_LIB_OBJS) $(USER_BUILD)/bankerdemo.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/bankerdemo.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/bankercleanup.o: $(USER_DIR)/tests/bankercleanup.c $(USER_DIR)/include/myos.h include/myos/*.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
+
+$(USER_BUILD)/bankercleanup.elf: $(USER_LIB_OBJS) $(USER_BUILD)/bankercleanup.o $(USER_LDS) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -T $(USER_LDS) -o $@ $(USER_LIB_OBJS) $(USER_BUILD)/bankercleanup.o 2>&1 | tee -a $(BUILD_DIR)/build.log
+
 $(USER_BUILD)/%.o: $(USER_DIR)/tests/%.S | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) -m32 $(USER_INCLUDES) -c -x assembler-with-cpp $< -o $@ 2>&1 | tee -a $(BUILD_DIR)/build.log
@@ -575,6 +648,34 @@ $(USER_EMBED_PREEMPT_INC): $(USER_PREEMPT_BINS) | $(BUILD_DIR)
 		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
 	done
 
+$(USER_EMBED_IPC_INC): $(USER_IPC_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_IPC_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+$(USER_EMBED_SYNC_INC): $(USER_SYNC_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_SYNC_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+$(USER_EMBED_BANKER_INC): $(USER_BANKER_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_BANKER_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
+$(USER_EMBED_PF_INC): $(USER_PF_BINS) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	@: > $@
+	@for name in $(USER_PF_NAMES); do \
+		printf 'EMBED_USER_IMG %s, "%s/%s.bin"\n' "$$name" "$(USER_BUILD)" "$$name" >> $@; \
+	done
+
 # ============================================================
 # Kernel Build (Experiment 4b)
 # ============================================================
@@ -582,15 +683,23 @@ $(USER_EMBED_PREEMPT_INC): $(USER_PREEMPT_BINS) | $(BUILD_DIR)
 KERNEL_ASM_SRCS := $(KERNEL_DIR)/arch/x86/entry.S \
                    $(KERNEL_DIR)/arch/x86/gdt_flush.S \
                    $(KERNEL_DIR)/arch/x86/isr.S \
+                   $(KERNEL_DIR)/arch/x86/paging_enable.S \
                    $(KERNEL_DIR)/arch/x86/swtch.S \
+                   $(KERNEL_DIR)/arch/x86/wp_probe.S \
                    $(KERNEL_DIR)/arch/x86/user_images.S
 KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/core/panic.c \
                    $(KERNEL_DIR)/core/exception.c \
                    $(KERNEL_DIR)/core/pcb.c \
+                   $(KERNEL_DIR)/core/waitq.c \
                    $(KERNEL_DIR)/core/sched.c \
                    $(KERNEL_DIR)/core/user.c \
                    $(KERNEL_DIR)/core/user_images.c \
+                   $(KERNEL_DIR)/ipc/ipc.c \
+                   $(KERNEL_DIR)/mm/pmm.c \
+                   $(KERNEL_DIR)/mm/paging.c \
+                   $(KERNEL_DIR)/resource/banker.c \
+                   $(KERNEL_DIR)/sync/sync.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
                    $(KERNEL_DIR)/arch/x86/gdt.c \
                    $(KERNEL_DIR)/arch/x86/tss.c \
@@ -610,15 +719,23 @@ KERNEL_LIB_OBJS := $(BUILD_DIR)/kernel/lib/string.o $(BUILD_DIR)/kernel/lib/comp
 KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt_flush.o \
                    $(BUILD_DIR)/kernel/arch/x86/isr.o \
+                   $(BUILD_DIR)/kernel/arch/x86/paging_enable.o \
                    $(BUILD_DIR)/kernel/arch/x86/swtch.o \
+                   $(BUILD_DIR)/kernel/arch/x86/wp_probe.o \
                    $(BUILD_DIR)/kernel/arch/x86/user_images.o \
                    $(BUILD_DIR)/kernel/core/main.o \
                    $(BUILD_DIR)/kernel/core/panic.o \
                    $(BUILD_DIR)/kernel/core/exception.o \
                    $(BUILD_DIR)/kernel/core/pcb.o \
+                   $(BUILD_DIR)/kernel/core/waitq.o \
                    $(BUILD_DIR)/kernel/core/sched.o \
                    $(BUILD_DIR)/kernel/core/user.o \
                    $(BUILD_DIR)/kernel/core/user_images.o \
+                   $(BUILD_DIR)/kernel/ipc/ipc.o \
+                   $(BUILD_DIR)/kernel/mm/pmm.o \
+                   $(BUILD_DIR)/kernel/mm/paging.o \
+                   $(BUILD_DIR)/kernel/resource/banker.o \
+                   $(BUILD_DIR)/kernel/sync/sync.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
                    $(BUILD_DIR)/kernel/arch/x86/gdt.o \
                    $(BUILD_DIR)/kernel/arch/x86/tss.o \
@@ -633,7 +750,7 @@ KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/lib/printf.o \
                    $(KERNEL_LIB_OBJS)
 
-KERNEL_HDRS     := $(wildcard $(KERNEL_DIR)/core/*.h $(KERNEL_DIR)/include/*.h $(KERNEL_DIR)/arch/*.h $(KERNEL_DIR)/arch/x86/*.h include/myos/*.h)
+KERNEL_HDRS     := $(wildcard $(KERNEL_DIR)/core/*.h $(KERNEL_DIR)/ipc/*.h $(KERNEL_DIR)/mm/*.h $(KERNEL_DIR)/resource/*.h $(KERNEL_DIR)/sync/*.h $(KERNEL_DIR)/include/*.h $(KERNEL_DIR)/arch/*.h $(KERNEL_DIR)/arch/x86/*.h include/myos/*.h)
 
 # string.c and compiler_support.c MUST disable tree-loop-distribute-patterns so GCC
 # cannot rewrite their byte loops into recursive calls to memcpy/memset/memmove/memcmp.
@@ -863,6 +980,13 @@ $(eval $(call EXP05A_KERNEL_RULES,exp08b2_execdemo,-DTEST_BUILD -DTEST_EXEC_DEMO
 $(eval $(call EXP05A_KERNEL_RULES,exp08b3_waitdemo,-DTEST_BUILD -DTEST_WAIT_DEMO -DTEST_WAIT_IMAGES))
 $(eval $(call EXP05A_KERNEL_RULES,exp09_preempt,-DTEST_BUILD -DTEST_PREEMPT_DEMO -DTEST_PREEMPT_IMAGES))
 $(eval $(call EXP05A_KERNEL_RULES,exp09_mix,-DTEST_BUILD -DTEST_PREEMPT_MIX -DTEST_PREEMPT_IMAGES -DTEST_SCHED_IMAGES -DTEST_EXEC_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp10_ipcdemo,-DTEST_BUILD -DTEST_IPC_DEMO -DTEST_IPC_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp10_cleanup,-DTEST_BUILD -DTEST_IPC_CLEANUP -DTEST_IPC_IMAGES -DTEST_SCHED_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp11_syncdemo,-DTEST_BUILD -DTEST_SYNC_DEMO -DTEST_SYNC_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp11_synccleanup,-DTEST_BUILD -DTEST_SYNC_CLEANUP -DTEST_SYNC_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp12_bankerdemo,-DTEST_BUILD -DTEST_BANKER_DEMO -DTEST_BANKER_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp12_cleanup,-DTEST_BUILD -DTEST_BANKER_CLEANUP -DTEST_BANKER_IMAGES))
+$(eval $(call EXP05A_KERNEL_RULES,exp13_pf,-DTEST_BUILD -DTEST_EXP13_PF -DTEST_PF_IMAGES))
 
 $(BUILD_DIR)/kernel_user_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
 $(BUILD_DIR)/kernel_exp06_suite/arch/x86/user_images.o: $(USER_EMBED_SUITE_INC)
@@ -878,6 +1002,13 @@ $(BUILD_DIR)/kernel_exp08b2_execdemo/arch/x86/user_images.o: $(USER_EMBED_EXEC_I
 $(BUILD_DIR)/kernel_exp08b3_waitdemo/arch/x86/user_images.o: $(USER_EMBED_WAIT_INC)
 $(BUILD_DIR)/kernel_exp09_preempt/arch/x86/user_images.o: $(USER_EMBED_PREEMPT_INC)
 $(BUILD_DIR)/kernel_exp09_mix/arch/x86/user_images.o: $(USER_EMBED_PREEMPT_INC) $(USER_EMBED_SCHED_INC) $(USER_EMBED_EXEC_INC)
+$(BUILD_DIR)/kernel_exp10_ipcdemo/arch/x86/user_images.o: $(USER_EMBED_IPC_INC)
+$(BUILD_DIR)/kernel_exp10_cleanup/arch/x86/user_images.o: $(USER_EMBED_IPC_INC) $(USER_EMBED_SCHED_INC)
+$(BUILD_DIR)/kernel_exp11_syncdemo/arch/x86/user_images.o: $(USER_EMBED_SYNC_INC)
+$(BUILD_DIR)/kernel_exp11_synccleanup/arch/x86/user_images.o: $(USER_EMBED_SYNC_INC)
+$(BUILD_DIR)/kernel_exp12_bankerdemo/arch/x86/user_images.o: $(USER_EMBED_BANKER_INC)
+$(BUILD_DIR)/kernel_exp12_cleanup/arch/x86/user_images.o: $(USER_EMBED_BANKER_INC)
+$(BUILD_DIR)/kernel_exp13_pf/arch/x86/user_images.o: $(USER_EMBED_PF_INC)
 
 $(EXP05B_SUITE_IMAGE): $(BUILD_DIR)/myos_exp05a_user_suite.img
 	cp $< $@
@@ -931,6 +1062,27 @@ $(EXP09_PREEMPT_IMAGE): $(BUILD_DIR)/myos_exp05a_exp09_preempt.img
 	cp $< $@
 
 $(EXP09_MIX_IMAGE): $(BUILD_DIR)/myos_exp05a_exp09_mix.img
+	cp $< $@
+
+$(EXP10_IPCDEMO_IMAGE): $(BUILD_DIR)/myos_exp05a_exp10_ipcdemo.img
+	cp $< $@
+
+$(EXP10_CLEANUP_IMAGE): $(BUILD_DIR)/myos_exp05a_exp10_cleanup.img
+	cp $< $@
+
+$(EXP11_SYNCDEMO_IMAGE): $(BUILD_DIR)/myos_exp05a_exp11_syncdemo.img
+	cp $< $@
+
+$(EXP11_CLEANUP_IMAGE): $(BUILD_DIR)/myos_exp05a_exp11_synccleanup.img
+	cp $< $@
+
+$(EXP12_BANKERDEMO_IMAGE): $(BUILD_DIR)/myos_exp05a_exp12_bankerdemo.img
+	cp $< $@
+
+$(EXP12_CLEANUP_IMAGE): $(BUILD_DIR)/myos_exp05a_exp12_cleanup.img
+	cp $< $@
+
+$(EXP13_PF_IMAGE): $(BUILD_DIR)/myos_exp05a_exp13_pf.img
 	cp $< $@
 
 .PHONY: kernel kernel-skeleton
@@ -1010,7 +1162,9 @@ UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)
                $(UNIT_BUILD)/test_procstate $(UNIT_BUILD)/test_cpu_ctx \
                $(UNIT_BUILD)/test_sched $(UNIT_BUILD)/test_fork \
                $(UNIT_BUILD)/test_exec $(UNIT_BUILD)/test_wait \
-               $(UNIT_BUILD)/test_preempt
+               $(UNIT_BUILD)/test_preempt $(UNIT_BUILD)/test_ipc \
+               $(UNIT_BUILD)/test_sync $(UNIT_BUILD)/test_banker \
+               $(UNIT_BUILD)/test_pmm $(UNIT_BUILD)/test_paging
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -1032,9 +1186,9 @@ $(UNIT_BUILD)/test_uaccess_translate: $(UNIT_DIR)/test_uaccess_translate.c $(KER
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
-$(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+$(UNIT_BUILD)/test_syscall_table: $(UNIT_DIR)/test_syscall_table.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/resource/banker.c $(KERNEL_DIR)/sync/sync.c $(KERNEL_DIR)/core/waitq.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
-	$(HOST_CC) $(HOST_CFLAGS) -Itests/unit $^ -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_SYNC_LINKED -DTEST_BANKER_LINKED -Itests/unit $^ -o $@
 
 $(UNIT_BUILD)/test_idt_encode: $(UNIT_DIR)/test_idt_encode.c $(KERNEL_DIR)/arch/x86/idt.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -1088,6 +1242,26 @@ $(UNIT_BUILD)/test_preempt: $(UNIT_DIR)/test_preempt.c $(KERNEL_DIR)/drivers/pit
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PIT_LINKED -DTEST_SCHED_LINKED -DTEST_FORK_LINKED -DTEST_EXEC_LINKED -DTEST_WAIT_LINKED -Itests/unit $^ -o $@
 
+$(UNIT_BUILD)/test_ipc: $(UNIT_DIR)/test_ipc.c $(KERNEL_DIR)/ipc/ipc.c $(KERNEL_DIR)/core/waitq.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_IPC_LINKED -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
+$(UNIT_BUILD)/test_sync: $(UNIT_DIR)/test_sync.c $(KERNEL_DIR)/sync/sync.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/core/waitq.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SYNC_LINKED -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
+$(UNIT_BUILD)/test_banker: $(UNIT_DIR)/test_banker.c $(KERNEL_DIR)/resource/banker.c $(KERNEL_DIR)/core/user.c $(KERNEL_DIR)/core/user_images.c $(KERNEL_DIR)/syscall/syscall.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/core/waitq.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_BANKER_LINKED -DTEST_SCHED_LINKED -DTEST_FORK_LINKED -DTEST_EXEC_LINKED -DTEST_EXEC_IMAGES_LINKED -DTEST_WAIT_LINKED -Itests/unit $^ -o $@
+
+$(UNIT_BUILD)/test_pmm: $(UNIT_DIR)/test_pmm.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
+$(UNIT_BUILD)/test_paging: $(UNIT_DIR)/test_paging.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -1110,14 +1284,19 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_exec
 	@$(UNIT_BUILD)/test_wait
 	@$(UNIT_BUILD)/test_preempt
+	@$(UNIT_BUILD)/test_ipc
+	@$(UNIT_BUILD)/test_sync
+	@$(UNIT_BUILD)/test_banker
+	@$(UNIT_BUILD)/test_pmm
+	@$(UNIT_BUILD)/test_paging
 
 # ============================================================
 # Test targets
 # ============================================================
 
-# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07 + exp08a + exp08b1 + exp08b2 + exp08b3 + exp09)
+# Run all tests (unit + smoke + exp03 + exp04 + exp04b + exp05a + exp05b + exp06 + exp07 + exp08a + exp08b1 + exp08b2 + exp08b3 + exp09 + exp10 + exp11 + exp12)
 .PHONY: test
-test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(EXP06_SUITE_IMAGE) $(EXP06_KSTACK_IMAGE) $(EXP06_NMI_IMAGE) $(EXP07_SUITE_IMAGE) $(EXP07_ILLEGAL_IMAGE) $(EXP07_INVARIANT_IMAGE) $(EXP07_REAP_RUNNING_IMAGE) $(EXP08A_YIELD_IMAGE) $(EXP08A_SLEEP_YIELD_IMAGE) $(EXP08A_STACK_CANARY_IMAGE) $(EXP08A_SUITE_IMAGE) $(EXP08B1_FORKDEMO_IMAGE) $(EXP08B1_FORKSTRESS_IMAGE) $(EXP08B2_EXECDEMO_IMAGE) $(EXP08B3_WAITDEMO_IMAGE) $(EXP09_PREEMPT_IMAGE) $(EXP09_MIX_IMAGE) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS) $(USER_FORK_ELFS) $(USER_EXEC_ELFS) $(USER_WAIT_ELFS) $(USER_PREEMPT_ELFS)
+test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(EXP03_BADMAGIC_IMAGE) $(EXP03_RETRY_IMAGE) $(EXP04_TEST_IMAGE) $(EXP04_A20_FORCED_IMAGE) $(EXP04_NO_E820_IMAGE) $(EXP04_A20_FAIL_IMAGE) $(EXP04B_TEST_IMAGE) $(EXP04B_POISON_IMAGE) $(EXP04B_BAD_MAGIC_IMAGE) $(EXP04B_PANIC_IMAGE) $(EXP05A_DIVZERO_IMAGE) $(EXP05A_GP_IMAGE) $(EXP05B_SUITE_IMAGE) $(EXP06_SUITE_IMAGE) $(EXP06_KSTACK_IMAGE) $(EXP06_NMI_IMAGE) $(EXP07_SUITE_IMAGE) $(EXP07_ILLEGAL_IMAGE) $(EXP07_INVARIANT_IMAGE) $(EXP07_REAP_RUNNING_IMAGE) $(EXP08A_YIELD_IMAGE) $(EXP08A_SLEEP_YIELD_IMAGE) $(EXP08A_STACK_CANARY_IMAGE) $(EXP08A_SUITE_IMAGE) $(EXP08B1_FORKDEMO_IMAGE) $(EXP08B1_FORKSTRESS_IMAGE) $(EXP08B2_EXECDEMO_IMAGE) $(EXP08B3_WAITDEMO_IMAGE) $(EXP09_PREEMPT_IMAGE) $(EXP09_MIX_IMAGE) $(EXP10_IPCDEMO_IMAGE) $(EXP10_CLEANUP_IMAGE) $(EXP11_SYNCDEMO_IMAGE) $(EXP11_CLEANUP_IMAGE) $(EXP12_BANKERDEMO_IMAGE) $(EXP12_CLEANUP_IMAGE) $(EXP13_PF_IMAGE) $(KERNEL_ELF) $(USER_EVIL_ELFS) $(USER_SCHED_ELFS) $(USER_FORK_ELFS) $(USER_EXEC_ELFS) $(USER_WAIT_ELFS) $(USER_PREEMPT_ELFS) $(USER_IPC_ELFS) $(USER_SYNC_ELFS) $(USER_BANKER_ELFS) $(USER_PF_ELFS)
 	@$(SCRIPTS_DIR)/check-eof-newline.sh
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" $(SCRIPTS_DIR)/check-env.sh || { echo "Environment check failed"; exit 1; }
 	@echo "=== Running smoke tests ==="
@@ -1147,6 +1326,14 @@ test: unit $(IMAGE) $(IMAGE_FAIL) $(EXP03_TEST_IMAGE) $(EXP03_NOSTAGE2_IMAGE) $(
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp08b3.sh
 	@echo "=== Running exp09 tests ==="
 	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp09.sh
+	@echo "=== Running exp10 tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp10.sh
+	@echo "=== Running exp11 tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp11.sh
+	@echo "=== Running exp12 tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp12.sh
+	@echo "=== Running exp13 M2.3 page-fault tests ==="
+	@QEMU="$(QEMU)" DEBUG_EXIT_PORT="$(DEBUG_EXIT_PORT)" bash $(TESTS_DIR)/boot/exp13_pf.sh
 	@# Check for warnings or errors in the build log
 	@if grep -qiE "warning:|error:" $(BUILD_DIR)/build.log 2>/dev/null; then \
 		echo "ERROR: Build produced warnings or errors"; \
@@ -1167,8 +1354,8 @@ lint:
 			--std=c11 \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot \
 			$(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) && \
-		$(CLANG_TIDY) \
-			$(shell find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null) \
+		find $(KERNEL_DIR) $(BOOT_DIR) $(USER_DIR) -name '*.c' 2>/dev/null | sort | \
+			xargs -P4 -I{} $(CLANG_TIDY) --quiet {} \
 			-- -m32 -std=c11 -ffreestanding -nostdlib \
 			-Ikernel -Ikernel/include -Iinclude -Iuser/include -Iboot; \
 	else \

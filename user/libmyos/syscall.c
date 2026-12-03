@@ -6,6 +6,7 @@
 
 #include "myos.h"
 #include <myos/procinfo.h>
+#include <myos/resource.h>
 #include <myos/syscall.h>
 #include <myos/types.h>
 #include <stddef.h>
@@ -38,6 +39,16 @@ int32_t syscall3(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3)
     __asm__ volatile("int $0x80"
                      : "=a"(ret)
                      : "a"(num), "b"(a1), "c"(a2), "d"(a3)
+                     : "memory");
+    return ret;
+}
+
+int32_t syscall4(uint32_t num, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4)
+{
+    int32_t ret = 0;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3), "S"(a4)
                      : "memory");
     return ret;
 }
@@ -121,6 +132,176 @@ pid_t waitpid(pid_t pid, int *status, int options)
 pid_t wait(int *status)
 {
     return waitpid(-1, status, 0);
+}
+
+int sys_ipc_send(uint32_t port, const void *data, size_t len, uint32_t flags)
+{
+    return (int)syscall4(SYS_IPC_SEND,
+                         port,
+                         (uint32_t)(uintptr_t)data,
+                         (uint32_t)len,
+                         flags);
+}
+
+int sys_ipc_recv(uint32_t port, struct ipc_msg *message, size_t message_size,
+                 uint32_t flags)
+{
+    return (int)syscall4(SYS_IPC_RECV,
+                         port,
+                         (uint32_t)(uintptr_t)message,
+                         (uint32_t)message_size,
+                         flags);
+}
+
+int sys_mutex_create(uint32_t *handle)
+{
+    return (int)syscall1(SYS_MUTEX_CREATE, (uint32_t)(uintptr_t)handle);
+}
+
+int sys_mutex_destroy(uint32_t handle)
+{
+    return (int)syscall1(SYS_MUTEX_DESTROY, handle);
+}
+
+int sys_mutex_lock(uint32_t handle)
+{
+    return (int)syscall1(SYS_MUTEX_LOCK, handle);
+}
+
+int sys_mutex_trylock(uint32_t handle)
+{
+    return (int)syscall1(SYS_MUTEX_TRYLOCK, handle);
+}
+
+int sys_mutex_unlock(uint32_t handle)
+{
+    return (int)syscall1(SYS_MUTEX_UNLOCK, handle);
+}
+
+int mutex_create(uint32_t *handle)
+{
+    return sys_mutex_create(handle);
+}
+
+int mutex_destroy(uint32_t handle)
+{
+    return sys_mutex_destroy(handle);
+}
+
+int mutex_lock(uint32_t handle)
+{
+    return sys_mutex_lock(handle);
+}
+
+int mutex_trylock(uint32_t handle)
+{
+    return sys_mutex_trylock(handle);
+}
+
+int mutex_unlock(uint32_t handle)
+{
+    return sys_mutex_unlock(handle);
+}
+
+int sys_sem_create(uint32_t *handle, uint32_t initial_count)
+{
+    return (int)syscall2(SYS_SEM_CREATE,
+                         (uint32_t)(uintptr_t)handle,
+                         initial_count);
+}
+
+int sys_sem_destroy(uint32_t handle)
+{
+    return (int)syscall1(SYS_SEM_DESTROY, handle);
+}
+
+int sys_sem_wait(uint32_t handle)
+{
+    return (int)syscall1(SYS_SEM_WAIT, handle);
+}
+
+int sys_sem_trywait(uint32_t handle)
+{
+    return (int)syscall1(SYS_SEM_TRYWAIT, handle);
+}
+
+int sys_sem_post(uint32_t handle)
+{
+    return (int)syscall1(SYS_SEM_POST, handle);
+}
+
+int sem_create(uint32_t *handle, uint32_t initial_count)
+{
+    return sys_sem_create(handle, initial_count);
+}
+
+int sem_destroy(uint32_t handle)
+{
+    return sys_sem_destroy(handle);
+}
+
+int sem_wait(uint32_t handle)
+{
+    return sys_sem_wait(handle);
+}
+
+int sem_trywait(uint32_t handle)
+{
+    return sys_sem_trywait(handle);
+}
+
+int sem_post(uint32_t handle)
+{
+    return sys_sem_post(handle);
+}
+
+int sys_res_register(const uint32_t *max_vec, size_t count)
+{
+    return (int)syscall2(SYS_RES_REGISTER,
+                         (uint32_t)(uintptr_t)max_vec,
+                         (uint32_t)count);
+}
+
+int sys_res_request(const uint32_t *req_vec, size_t count, uint32_t flags)
+{
+    return (int)syscall3(SYS_RES_REQUEST,
+                         (uint32_t)(uintptr_t)req_vec,
+                         (uint32_t)count,
+                         flags);
+}
+
+int sys_res_release(const uint32_t *rel_vec, size_t count)
+{
+    return (int)syscall2(SYS_RES_RELEASE,
+                         (uint32_t)(uintptr_t)rel_vec,
+                         (uint32_t)count);
+}
+
+int sys_res_query(struct banker_query *out, size_t buf_len)
+{
+    return (int)syscall2(SYS_RES_QUERY,
+                         (uint32_t)(uintptr_t)out,
+                         (uint32_t)buf_len);
+}
+
+int res_register(const uint32_t *max_vec, size_t count)
+{
+    return sys_res_register(max_vec, count);
+}
+
+int res_request(const uint32_t *req_vec, size_t count, uint32_t flags)
+{
+    return sys_res_request(req_vec, count, flags);
+}
+
+int res_release(const uint32_t *rel_vec, size_t count)
+{
+    return sys_res_release(rel_vec, count);
+}
+
+int res_query(struct banker_query *out, size_t buf_len)
+{
+    return sys_res_query(out, buf_len);
 }
 
 size_t user_strlen(const char *s)

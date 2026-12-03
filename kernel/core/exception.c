@@ -19,6 +19,10 @@
 #include "kprintf.h"
 #include "vga.h"
 #include <myos/usermode.h>
+#ifdef TEST_BUILD
+#include <stdbool.h>
+#include <stddef.h>
+#endif
 #include <stdint.h>
 
 #define EXCEPTION_VECTOR_COUNT 32U
@@ -149,6 +153,94 @@ static void print_registers(const struct trapframe *tf, uint32_t cr2)
             (unsigned int)read_cr3(), (unsigned int)read_cr4());
 }
 
+#ifdef TEST_BUILD
+extern void wp_probe_fault_site(void);
+extern void wp_probe_resume_site(void);
+
+static bool s_wp_armed = false;
+static uint32_t s_wp_expected_cr2 = 0U;
+static struct pf_test_telemetry s_ring0_pf_tel;
+static struct pf_test_telemetry s_user_pf_tel;
+
+void pf_test_reset_telemetry(void)
+{
+    s_wp_armed = false;
+    s_wp_expected_cr2 = 0U;
+    s_ring0_pf_tel = (struct pf_test_telemetry){0};
+    s_user_pf_tel = (struct pf_test_telemetry){0};
+}
+
+void pf_test_arm_ring0_wp(uint32_t expected_cr2)
+{
+    s_wp_expected_cr2 = expected_cr2;
+    s_wp_armed = true;
+}
+
+void pf_test_disarm_ring0_wp(void)
+{
+    s_wp_armed = false;
+    s_wp_expected_cr2 = 0U;
+}
+
+bool pf_test_get_ring0_telemetry(struct pf_test_telemetry *out)
+{
+    if ((out == NULL) || !s_ring0_pf_tel.valid) {
+        return false;
+    }
+    *out = s_ring0_pf_tel;
+    return true;
+}
+
+bool pf_test_get_user_telemetry(struct pf_test_telemetry *out)
+{
+    if ((out == NULL) || !s_user_pf_tel.valid) {
+        return false;
+    }
+    *out = s_user_pf_tel;
+    return true;
+}
+
+static bool pf_test_try_recover_ring0_wp(const struct trapframe *tf, uint32_t cr2)
+{
+    if (!s_wp_armed) {
+        return false;
+    }
+    if ((cr2 != s_wp_expected_cr2) ||
+        (tf->eip != (uint32_t)(uintptr_t)wp_probe_fault_site) ||
+        (tf->error_code != (PF_ERR_PRESENT | PF_ERR_WRITE))) {
+        return false;
+    }
+
+    s_wp_armed = false;
+    s_ring0_pf_tel.valid = true;
+    s_ring0_pf_tel.is_user = false;
+    s_ring0_pf_tel.recovered = true;
+    s_ring0_pf_tel.count++;
+    s_ring0_pf_tel.pid = 0U;
+    s_ring0_pf_tel.slot = 0U;
+    s_ring0_pf_tel.cr2 = cr2;
+    s_ring0_pf_tel.error_code = tf->error_code;
+    s_ring0_pf_tel.eip = tf->eip;
+
+    ((struct trapframe *)(uintptr_t)tf)->eip = (uint32_t)(uintptr_t)wp_probe_resume_site;
+    return true;
+}
+
+static void pf_test_record_user_fault(const struct trapframe *tf, uint32_t cr2)
+{
+    const struct pcb *const cur = proc_current();
+    s_user_pf_tel.valid = true;
+    s_user_pf_tel.is_user = true;
+    s_user_pf_tel.recovered = false;
+    s_user_pf_tel.count++;
+    s_user_pf_tel.pid = (cur != NULL) ? cur->pid : 0U;
+    s_user_pf_tel.slot = (cur != NULL) ? cur->slot : 0U;
+    s_user_pf_tel.cr2 = cr2;
+    s_user_pf_tel.error_code = tf->error_code;
+    s_user_pf_tel.eip = tf->eip;
+}
+#endif /* TEST_BUILD */
+
 void exception_handler(const struct trapframe *tf)
 {
     const uint32_t vec = tf->vector;
@@ -161,6 +253,11 @@ void exception_handler(const struct trapframe *tf)
     }
 
     if ((tf->cs & 3U) == 3U) {
+#ifdef TEST_BUILD
+        if (vec == VECTOR_PF) {
+            pf_test_record_user_fault(tf, read_cr2());
+        }
+#endif
         kprintf("USER FAULT: vector %u (%s) err=0x%08x eip=0x%08x\n",
                 (unsigned int)vec, name,
                 (unsigned int)tf->error_code,
@@ -169,6 +266,12 @@ void exception_handler(const struct trapframe *tf)
     }
 
     const uint32_t cr2 = read_cr2();
+
+#ifdef TEST_BUILD
+    if ((vec == VECTOR_PF) && pf_test_try_recover_ring0_wp(tf, cr2)) {
+        return;
+    }
+#endif
 
     hal_vga_set_color((uint8_t)VGA_COLOR_WHITE, (uint8_t)VGA_COLOR_RED);
     kprintf("*** CPU EXCEPTION ***\n");

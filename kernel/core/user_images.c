@@ -266,6 +266,114 @@ const struct user_image *user_preempt_hog_image(void)
 
 #endif /* TEST_PREEMPT_IMAGES */
 
+#ifdef TEST_IPC_IMAGES
+
+extern const uint8_t user_img_ipcdemo_data[];
+extern const uint32_t user_img_ipcdemo_size;
+extern const uint8_t user_img_ipc_victim_data[];
+extern const uint32_t user_img_ipc_victim_size;
+
+static struct user_image s_ipcdemo_image;
+static struct user_image s_ipc_victim_image;
+
+const struct user_image *user_ipcdemo_image(void)
+{
+    s_ipcdemo_image.data = user_img_ipcdemo_data;
+    s_ipcdemo_image.size = (size_t)user_img_ipcdemo_size;
+    s_ipcdemo_image.entry_offset = 0U;
+    s_ipcdemo_image.name = "ipcdemo";
+    return &s_ipcdemo_image;
+}
+
+const struct user_image *user_ipc_victim_image(void)
+{
+    s_ipc_victim_image.data = user_img_ipc_victim_data;
+    s_ipc_victim_image.size = (size_t)user_img_ipc_victim_size;
+    s_ipc_victim_image.entry_offset = 0U;
+    s_ipc_victim_image.name = "ipc_victim";
+    return &s_ipc_victim_image;
+}
+
+#endif /* TEST_IPC_IMAGES */
+
+#ifdef TEST_SYNC_IMAGES
+
+extern const uint8_t user_img_syncdemo_data[];
+extern const uint32_t user_img_syncdemo_size;
+extern const uint8_t user_img_synccleanup_data[];
+extern const uint32_t user_img_synccleanup_size;
+
+static struct user_image s_syncdemo_image;
+static struct user_image s_synccleanup_image;
+
+const struct user_image *user_syncdemo_image(void)
+{
+    s_syncdemo_image.data = user_img_syncdemo_data;
+    s_syncdemo_image.size = (size_t)user_img_syncdemo_size;
+    s_syncdemo_image.entry_offset = 0U;
+    s_syncdemo_image.name = "syncdemo";
+    return &s_syncdemo_image;
+}
+
+const struct user_image *user_synccleanup_image(void)
+{
+    s_synccleanup_image.data = user_img_synccleanup_data;
+    s_synccleanup_image.size = (size_t)user_img_synccleanup_size;
+    s_synccleanup_image.entry_offset = 0U;
+    s_synccleanup_image.name = "synccleanup";
+    return &s_synccleanup_image;
+}
+
+#endif /* TEST_SYNC_IMAGES */
+
+#ifdef TEST_BANKER_IMAGES
+
+extern const uint8_t user_img_bankerdemo_data[];
+extern const uint32_t user_img_bankerdemo_size;
+extern const uint8_t user_img_bankercleanup_data[];
+extern const uint32_t user_img_bankercleanup_size;
+
+static struct user_image s_bankerdemo_image;
+static struct user_image s_bankercleanup_image;
+
+const struct user_image *user_bankerdemo_image(void)
+{
+    s_bankerdemo_image.data = user_img_bankerdemo_data;
+    s_bankerdemo_image.size = (size_t)user_img_bankerdemo_size;
+    s_bankerdemo_image.entry_offset = 0U;
+    s_bankerdemo_image.name = "bankerdemo";
+    return &s_bankerdemo_image;
+}
+
+const struct user_image *user_bankercleanup_image(void)
+{
+    s_bankercleanup_image.data = user_img_bankercleanup_data;
+    s_bankercleanup_image.size = (size_t)user_img_bankercleanup_size;
+    s_bankercleanup_image.entry_offset = 0U;
+    s_bankercleanup_image.name = "bankercleanup";
+    return &s_bankercleanup_image;
+}
+
+#endif /* TEST_BANKER_IMAGES */
+
+#ifdef TEST_PF_IMAGES
+
+extern const uint8_t user_img_pf_probe_data[];
+extern const uint32_t user_img_pf_probe_size;
+
+static struct user_image s_pf_probe_image;
+
+const struct user_image *user_pf_probe_image(void)
+{
+    s_pf_probe_image.data = user_img_pf_probe_data;
+    s_pf_probe_image.size = (size_t)user_img_pf_probe_size;
+    s_pf_probe_image.entry_offset = 0U;
+    s_pf_probe_image.name = "pf_probe";
+    return &s_pf_probe_image;
+}
+
+#endif /* TEST_PF_IMAGES */
+
 #ifdef TEST_BUILD
 static const struct user_image *s_test_image_override = NULL;
 
@@ -315,6 +423,21 @@ static const struct user_image *user_image_lookup_raw(const char *name)
         user_preempt_worker_image,
         user_preempt_mix_image,
         user_preempt_hog_image,
+#endif
+#ifdef TEST_IPC_IMAGES
+        user_ipcdemo_image,
+        user_ipc_victim_image,
+#endif
+#ifdef TEST_SYNC_IMAGES
+        user_syncdemo_image,
+        user_synccleanup_image,
+#endif
+#ifdef TEST_BANKER_IMAGES
+        user_bankerdemo_image,
+        user_bankercleanup_image,
+#endif
+#ifdef TEST_PF_IMAGES
+        user_pf_probe_image,
 #endif
     };
 

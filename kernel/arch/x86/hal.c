@@ -108,6 +108,43 @@ void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4)
     __asm__ volatile("movl %0, %%cr4" : : "r"(saved_cr4) : "memory");
 }
 
+uint32_t hal_read_cr0(void)
+{
+    uint32_t cr0 = 0U;
+    __asm__ volatile("movl %%cr0, %0" : "=r"(cr0));
+    return cr0;
+}
+
+uint32_t hal_read_cr3(void)
+{
+    uint32_t cr3 = 0U;
+    __asm__ volatile("movl %%cr3, %0" : "=r"(cr3));
+    return cr3;
+}
+
+uint32_t hal_read_cr4(void)
+{
+    uint32_t cr4 = 0U;
+    __asm__ volatile("movl %%cr4, %0" : "=r"(cr4));
+    return cr4;
+}
+
+bool hal_irqs_enabled(void)
+{
+    uint32_t flags = 0U;
+    __asm__ volatile("pushfl\n\tpopl %0" : "=r"(flags));
+    return (flags & HAL_EFLAGS_IF) != 0U;
+}
+
+void hal_invlpg(uint32_t va)
+{
+    /*
+     * Intel 64 and IA-32 SDM Vol. 2A (INVLPG) & Vol. 3A Section 4.10.4.1:
+     * Invalidates any TLB entries for the page containing linear address `va`.
+     */
+    __asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+}
+
 void hal_serial_init(void)
 {
     serial_init();
