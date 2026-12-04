@@ -309,6 +309,65 @@ static void test_gdt_table_builder(void)
            descs[5].access == GDT_ACCESS_TSS);
 }
 
+static void test_m33_p2_pcb_aspace_ownership(void)
+{
+    test_stubs_reset();
+    proc_init();
+
+    struct pcb *const k = proc_slot(0U);
+    assert(proc_user_base(k) == 0U);
+    EXPECT_PANIC(proc_free(k));
+
+    /* Kernel slot 0 must never hold a valid user address space */
+    k->aspace.valid = true;
+    EXPECT_PANIC(proc_check_invariants());
+    EXPECT_PANIC((void)proc_user_base(k));
+    k->aspace = (struct proc_aspace){0};
+    proc_check_invariants();
+
+    /* proc_user_base(): legacy fallback when !valid, ASPACE_USER_BASE when valid */
+    struct pcb *const p1 = proc_alloc("p1", 0U);
+    struct pcb *const p2 = proc_alloc("p2", 0U);
+    assert((p1 != NULL) && (p2 != NULL));
+    assert(proc_user_base(p1) == 0x00400000U);
+    assert(proc_user_base(p2) == 0x00500000U);
+
+    p2->aspace = (struct proc_aspace){
+        .pd_pa = 0x00210000U,
+        .user_pt_pa = 0x00211000U,
+        .user_base = ASPACE_USER_BASE,
+        .user_size = ASPACE_USER_SIZE,
+        .entry_offset = USER_CODE_OFFSET,
+        .initial_user_esp = USER_STACK_TOP,
+        .mapped_pages = ASPACE_USER_PT_PAGES,
+        .owner_slot = (uint8_t)p2->slot,
+        .valid = true
+    };
+    assert(proc_user_base(p2) == ASPACE_USER_BASE);
+
+    /* Inconsistent descriptor is rejected even when valid == true */
+    p2->aspace.owner_slot = 9U;
+    EXPECT_PANIC((void)proc_user_base(p2));
+    EXPECT_PANIC(proc_check_invariants());
+    p2->aspace.owner_slot = (uint8_t)p2->slot;
+
+    /* Illegal state/event panics before touching aspace, and preserves p2->aspace */
+    (void)proc_apply_event(p2, PROC_EV_ADMIT);
+    EXPECT_PANIC(proc_free(p2));
+    assert(p2->aspace.valid && (p2->state == (uint32_t)PROC_READY));
+
+    /* Current-process guard on proc_free */
+    (void)proc_apply_event(p2, PROC_EV_DISPATCH);
+    EXPECT_PANIC(proc_free(p2));
+    assert(p2->aspace.valid && (p2->state == (uint32_t)PROC_RUNNING));
+
+    /* Clear test-only synthetic valid flag before proc_free in non-MM unit test */
+    p2->aspace = (struct proc_aspace){0};
+    (void)proc_apply_event(p2, PROC_EV_EXIT);
+    proc_free(p2);
+    proc_free(p1);
+}
+
 int main(void)
 {
     test_init_state();
@@ -319,6 +378,7 @@ int main(void)
     test_name_and_proc_fill_info();
     test_ticks_after_wrap();
     test_gdt_table_builder();
+    test_m33_p2_pcb_aspace_ownership();
 
     printf("test_pcb: ALL PASS\n");
     return 0;

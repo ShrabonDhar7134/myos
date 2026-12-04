@@ -6,6 +6,7 @@
 #define MYOS_CORE_PCB_H
 
 #include "core/procevent.h"
+#include "mm/aspace.h"
 #include <myos/procinfo.h>
 #include <myos/procstate.h>
 #include <stdbool.h>
@@ -32,16 +33,6 @@ enum proc_wait_reason {
     PROC_WAIT_BANKER         = 7U
 };
 
-/*
- * Per-process address-space descriptor (segmented 1 MiB slot until Exp 13 paging).
- */
-struct aspace {
-    uint32_t base;              /* Physical base of user segment (Exp 6/13) */
-    uint32_t size;              /* Segment/address-space size in bytes (Exp 6/13) */
-    uint32_t entry_offset;      /* Initial user EIP offset within segment (Exp 6/8) */
-    uint32_t initial_user_esp;  /* Initial ring-3 stack pointer offset (Exp 6/8) */
-};
-
 struct cpu_ctx;
 
 /*
@@ -56,7 +47,7 @@ struct pcb {
     int32_t  exit_status;       /* Encoded exit/fault status for reaping & wait (Exp 6/8/10) */
     uint32_t caps;              /* Capability bitmask (CAP_NONE=0; enforced in Phase B) */
     uint32_t slot;              /* Index [0..MAX_PROCS-1] in proc_table (Exp 6+) */
-    struct aspace aspace;       /* Process memory window / page-dir info (Exp 6/13) */
+    struct proc_aspace aspace;  /* Per-process address-space descriptor (Exp 13 M3.3) */
     struct cpu_ctx *ctx;        /* Saved kernel context pointer on kstack (Exp 8a+) */
     uintptr_t kstack_base;      /* Lowest address of kernel stack; holds KSTACK_CANARY (Exp 6+) */
     uintptr_t kstack_top;       /* Top of kernel stack loaded into TSS.esp0 (Exp 6+) */
@@ -83,12 +74,13 @@ struct proc_trace_entry {
 _Static_assert(offsetof(struct pcb, state) == 12, "pcb.state offset");
 _Static_assert(offsetof(struct pcb, aspace) == 44, "pcb.aspace offset");
 #if defined(__i386__)
-_Static_assert(offsetof(struct pcb, ctx) == 60, "pcb.ctx offset on i386");
-_Static_assert(offsetof(struct pcb, kstack_base) == 64, "pcb.kstack_base offset on i386");
-_Static_assert(sizeof(struct pcb) == 112, "struct pcb must be 112 bytes on i386");
-_Static_assert(offsetof(struct pcb, wake_tick) == 88, "pcb.wake_tick offset on i386");
-_Static_assert(offsetof(struct pcb, wait_reason) == 92, "pcb.wait_reason offset on i386");
-_Static_assert(offsetof(struct pcb, wait_pid) == 96, "pcb.wait_pid offset on i386");
+_Static_assert(sizeof(struct proc_aspace) == 32, "struct proc_aspace must be 32 bytes on i386");
+_Static_assert(offsetof(struct pcb, ctx) == 76, "pcb.ctx offset on i386");
+_Static_assert(offsetof(struct pcb, kstack_base) == 80, "pcb.kstack_base offset on i386");
+_Static_assert(sizeof(struct pcb) == 128, "struct pcb must be 128 bytes on i386");
+_Static_assert(offsetof(struct pcb, wake_tick) == 104, "pcb.wake_tick offset on i386");
+_Static_assert(offsetof(struct pcb, wait_reason) == 108, "pcb.wait_reason offset on i386");
+_Static_assert(offsetof(struct pcb, wait_pid) == 112, "pcb.wait_pid offset on i386");
 #endif
 _Static_assert(sizeof(struct proc_trace_entry) == 20, "struct proc_trace_entry must be 20 bytes");
 

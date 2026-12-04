@@ -735,6 +735,7 @@ KERNEL_OBJS     := $(BUILD_DIR)/kernel/arch/x86/entry.o \
                    $(BUILD_DIR)/kernel/ipc/ipc.o \
                    $(BUILD_DIR)/kernel/mm/pmm.o \
                    $(BUILD_DIR)/kernel/mm/paging.o \
+                   $(BUILD_DIR)/kernel/mm/aspace.o \
                    $(BUILD_DIR)/kernel/resource/banker.o \
                    $(BUILD_DIR)/kernel/sync/sync.o \
                    $(BUILD_DIR)/kernel/arch/x86/hal.o \
@@ -1261,11 +1262,11 @@ $(UNIT_BUILD)/test_pmm: $(UNIT_DIR)/test_pmm.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_D
 
 $(UNIT_BUILD)/test_paging: $(UNIT_DIR)/test_paging.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
-	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PAGING_LINKED -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
 
-$(UNIT_BUILD)/test_aspace: $(UNIT_DIR)/test_aspace.c $(KERNEL_DIR)/mm/aspace.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+$(UNIT_BUILD)/test_aspace: $(UNIT_DIR)/test_aspace.c $(KERNEL_DIR)/mm/aspace.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
-	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PAGING_LINKED -DTEST_ASPACE_LINKED -Itests/unit $^ -o $@
 
 .PHONY: unit
 unit: $(UNIT_BINS)

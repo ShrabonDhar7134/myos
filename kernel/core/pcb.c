@@ -12,6 +12,8 @@
 #include "core/procevent.h"
 #include "core/sched.h"
 #include "ipc/ipc.h"
+#include "mm/aspace.h"
+#include "mm/paging.h"
 #include "resource/banker.h"
 #include "sync/sync.h"
 #include "kprintf.h"
@@ -55,6 +57,34 @@ static const int32_t s_next_state[PROC_STATE_COUNT][PROC_EVENT_COUNT] = {
     [PROC_BLOCKED] = { -1,                -1,                  -1,                   -1,                 -1,                  (int32_t)PROC_READY,-1,                  (int32_t)PROC_ZOMBIE,-1,                  -1 },
     [PROC_ZOMBIE]  = { -1,                -1,                  -1,                   -1,                 -1,                  -1,                 -1,                  -1,                  (int32_t)PROC_UNUSED,-1 }
 };
+
+static bool pcb_kernel_aspace_empty(const struct proc_aspace *as)
+{
+    return !as->valid && (as->pd_pa == 0U) && (as->user_pt_pa == 0U) &&
+           (as->user_base == 0U) && (as->user_size == 0U) &&
+           (as->entry_offset == 0U) && (as->initial_user_esp == 0U) &&
+           (as->mapped_pages == 0U) && (as->owner_slot == 0U);
+}
+
+static bool pcb_aspace_consistent(const struct pcb *p)
+{
+    return p->aspace.valid &&
+           (p->slot > 0U) && (p->slot < MAX_PROCS) &&
+           (p->aspace.owner_slot == (uint8_t)p->slot) &&
+           (p->aspace.pd_pa != 0U) && paddr_is_aligned(p->aspace.pd_pa) &&
+           (p->aspace.user_pt_pa != 0U) && paddr_is_aligned(p->aspace.user_pt_pa) &&
+           (p->aspace.user_base == ASPACE_USER_BASE) &&
+           (p->aspace.user_size == ASPACE_USER_SIZE) &&
+           (p->aspace.mapped_pages == ASPACE_USER_PT_PAGES);
+}
+
+static bool proc_transition_legal(uint32_t from, enum proc_event ev)
+{
+    const uint32_t ev_u = (uint32_t)ev;
+    return (from < PROC_STATE_COUNT) &&
+           (ev_u < PROC_EVENT_COUNT) &&
+           (s_next_state[from][ev_u] >= 0);
+}
 
 static void pcb_validate(const struct pcb *p)
 {
@@ -205,7 +235,8 @@ void proc_check_invariants(void)
     const struct pcb *const kernel = &proc_table[0];
     if ((kernel->magic != PCB_MAGIC) || (kernel->pid != 0U) ||
         (kernel->state != (uint32_t)PROC_RUNNING) ||
-        (kernel->wait_reason != (uint32_t)PROC_WAIT_NONE)) {
+        (kernel->wait_reason != (uint32_t)PROC_WAIT_NONE) ||
+        !pcb_kernel_aspace_empty(&kernel->aspace)) {
         PANIC("kernel PCB (pid 0) corrupted");
     }
 
@@ -236,6 +267,10 @@ void proc_check_invariants(void)
         }
         if ((p->slot != i) || (p->state >= PROC_STATE_COUNT)) {
             PANIC("PCB metadata corruption in slot %u", (unsigned int)i);
+        }
+
+        if ((i > 0U) && p->aspace.valid && !pcb_aspace_consistent(p)) {
+            PANIC("PCB pid %u has inconsistent proc_aspace", (unsigned int)p->pid);
         }
 
         if ((i > 0U) && (p->state == (uint32_t)PROC_RUNNING)) {
@@ -463,7 +498,7 @@ void proc_init(void)
     k->exit_status = 0;
     k->caps = CAP_NONE;
     k->slot = 0U;
-    k->aspace = (struct aspace){0U, 0U, 0U, 0U};
+    k->aspace = (struct proc_aspace){0};
     k->ctx = NULL;
     k->kstack_base = (uintptr_t)kernel_stack_bottom;
     k->kstack_top = (uintptr_t)kernel_stack_top;
@@ -526,9 +561,7 @@ struct pcb *proc_alloc(const char *name, uint32_t ppid)
     p->exit_status = 0;
     p->caps = CAP_NONE;
     p->slot = free_slot;
-    p->aspace = (struct aspace){
-        .base = USER_BASE + ((free_slot - 1U) * USER_SIZE),
-        .size = USER_SIZE,
+    p->aspace = (struct proc_aspace){
         .entry_offset = USER_CODE_OFFSET,
         .initial_user_esp = USER_STACK_TOP
     };
@@ -571,11 +604,33 @@ void proc_free(struct pcb *p)
     const enum proc_event ev =
         (p->state == (uint32_t)PROC_NEW) ? PROC_EV_ABORT : PROC_EV_REAP;
 
-    if ((p->state == (uint32_t)PROC_ZOMBIE) || (p->state == (uint32_t)PROC_NEW)) {
-        if ((int32_t)p->slot == s_current_slot) {
-            PANIC("Cannot free current PCB (pid=%u)", (unsigned int)p->pid);
+    /* Non-mutating lifecycle preflight before touching address-space state. */
+    if (!proc_transition_legal(p->state, ev)) {
+        /* Guaranteed to panic in proc_apply_event_one() without mutating state. */
+        (void)proc_apply_event(p, ev);
+        return;
+    }
+    if ((int32_t)p->slot == s_current_slot) {
+        PANIC("Cannot free current PCB (pid=%u)", (unsigned int)p->pid);
+    }
+    proc_check_canary(p);
+
+    if (p->aspace.valid) {
+        if (!pcb_aspace_consistent(p)) {
+            PANIC("proc_free: inconsistent proc_aspace (pid=%u slot=%u)",
+                  (unsigned int)p->pid, (unsigned int)p->slot);
         }
-        proc_check_canary(p);
+        struct paging_ops ops;
+        const int ops_rc = paging_default_ops(&ops);
+        if (ops_rc != 0) {
+            PANIC("proc_free: paging_default_ops failed (pid=%u rc=%d)",
+                  (unsigned int)p->pid, ops_rc);
+        }
+        const int as_rc = aspace_destroy(&p->aspace, paging_kernel_pd_phys(), &ops);
+        if (as_rc != 0) {
+            PANIC("proc_free: aspace_destroy failed (pid=%u slot=%u rc=%d)",
+                  (unsigned int)p->pid, (unsigned int)p->slot, as_rc);
+        }
     }
 
     (void)proc_apply_event(p, ev);
@@ -728,7 +783,19 @@ struct pcb *proc_slot(uint32_t slot)
 uint32_t proc_user_base(const struct pcb *p)
 {
     pcb_validate(p);
-    return p->aspace.base;
+    if (p->slot == 0U) {
+        if (!pcb_kernel_aspace_empty(&p->aspace)) {
+            PANIC("kernel PCB (pid 0) has non-empty proc_aspace");
+        }
+        return 0U;
+    }
+    if (p->aspace.valid) {
+        if (!pcb_aspace_consistent(p)) {
+            PANIC("PCB pid %u has inconsistent proc_aspace", (unsigned int)p->pid);
+        }
+        return p->aspace.user_base;
+    }
+    return USER_BASE + ((p->slot - 1U) * USER_SIZE);
 }
 
 void proc_check_canary(const struct pcb *p)

@@ -11,10 +11,11 @@
 
 #include "mm.h"
 #include "mm/paging.h"
-#include "user.h"
 #include <myos/usermode.h>
 #include <stdbool.h>
 #include <stdint.h>
+
+struct user_image;
 
 #define ASPACE_USER_BASE        USER_BASE
 #define ASPACE_USER_SIZE        USER_SIZE

@@ -28,6 +28,7 @@
 #include "mm/paging.h"
 #include "mm/pmm.h"
 #include "stubs/kernel_stubs.h"
+#include "user.h"
 
 #define SIM_CAP_FRAMES 4096U
 
@@ -587,6 +588,58 @@ static void test_max_15_slots_capacity(void)
     sim_mem_destroy(&sim);
 }
 
+static void test_m33_p2_pcb_free_lifecycle(void)
+{
+    struct sim_mem sim;
+    struct paging_ops ops;
+    paddr_t kpd_pa = 0U;
+    setup_kernel_pd(&sim, &ops, &kpd_pa);
+    proc_init();
+
+    struct pcb *const p = proc_alloc("p2_proc", 0U);
+    assert(p != NULL);
+    assert(aspace_create(&p->aspace, (uint8_t)p->slot, kpd_pa, &ops) == 0);
+    assert(proc_user_base(p) == ASPACE_USER_BASE);
+    assert(aspace_test_live_slot_mask() == (1U << p->slot));
+
+    /* Invalid state (READY) rejects proc_free() before touching aspace */
+    (void)proc_apply_event(p, PROC_EV_ADMIT);
+    EXPECT_PANIC(proc_free(p));
+    assert(p->aspace.valid && (p->state == (uint32_t)PROC_READY));
+    assert(aspace_test_live_slot_mask() == (1U << p->slot));
+
+    /* Transition to ZOMBIE, then arm active-CR3 failure: PCB & aspace must stay intact */
+    (void)proc_apply_event(p, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p, PROC_EV_EXIT);
+    const uint32_t slot = p->slot;
+    const uint32_t pid = p->pid;
+    g_test_cr0 = CR0_PG | CR0_WP;
+    g_test_cr3 = p->aspace.pd_pa;
+    EXPECT_PANIC(proc_free(p));
+    assert((p->magic == PCB_MAGIC) && (p->pid == pid) && (p->slot == slot));
+    assert(p->state == (uint32_t)PROC_ZOMBIE);
+    assert(p->aspace.valid && (aspace_test_live_slot_mask() == (1U << slot)));
+
+    /* Inactive paging failure in paging_default_ops() also preserves PCB & aspace */
+    g_test_cr3 = kpd_pa;
+    paging_test_reset_state();
+    EXPECT_PANIC(proc_free(p));
+    assert((p->magic == PCB_MAGIC) && (p->state == (uint32_t)PROC_ZOMBIE));
+    assert(p->aspace.valid && (aspace_test_live_slot_mask() == (1U << slot)));
+
+    /* Destroy aspace via simulated ops, then proc_free() & verify slot reuse */
+    assert(aspace_destroy(&p->aspace, kpd_pa, &ops) == 0);
+    assert(!p->aspace.valid && (aspace_test_live_slot_mask() == 0U));
+    proc_free(p);
+    assert((p->magic == 0U) && (p->state == (uint32_t)PROC_UNUSED));
+
+    struct pcb *const reused = proc_alloc("reused", 0U);
+    assert((reused != NULL) && (reused->slot == slot));
+    proc_free(reused);
+    pmm_check_invariants();
+    sim_mem_destroy(&sim);
+}
+
 int main(void)
 {
     test_create_layout_and_destroy();
@@ -596,6 +649,7 @@ int main(void)
     test_eager_clone_isolation_and_rollback();
     test_transactional_image_load();
     test_max_15_slots_capacity();
+    test_m33_p2_pcb_free_lifecycle();
 
     printf("test_aspace: ALL PASS\n");
     return 0;

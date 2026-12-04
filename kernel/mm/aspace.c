@@ -11,6 +11,7 @@
 #include "ksafe.h"
 #include "kstring.h"
 #include "mm/pmm.h"
+#include "user.h"
 #include <myos/errno.h>
 #include <stdbool.h>
 #include <stddef.h>

@@ -213,6 +213,34 @@ void hal_invlpg(uint32_t va)
     g_test_last_invlpg_va = va;
 }
 
+#ifndef TEST_PAGING_LINKED
+paddr_t paging_kernel_pd_phys(void)
+{
+    return 0U;
+}
+
+int paging_default_ops(struct paging_ops *ops_out)
+{
+    if (ops_out == NULL) {
+        return -EINVAL;
+    }
+    *ops_out = (struct paging_ops){0};
+    return -EPERM;
+}
+#endif
+
+#ifndef TEST_ASPACE_LINKED
+int aspace_destroy(struct proc_aspace *as,
+                   paddr_t kernel_pd_pa,
+                   const struct paging_ops *ops)
+{
+    (void)as;
+    (void)kernel_pd_pa;
+    (void)ops;
+    return -EPERM;
+}
+#endif
+
 int paging_enable_asm(paddr_t pd_phys)
 {
     g_test_paging_asm_calls++;
