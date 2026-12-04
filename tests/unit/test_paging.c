@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "arch/hal.h"
 #include "mm.h"
 #include "mm/paging.h"
 #include "mm/pmm.h"
@@ -1246,6 +1247,59 @@ static void test_m31_phys_to_virt_guards(void)
     paging_test_reset_state();
 }
 
+static void test_m33_p1_hal_cr3_and_default_ops(void)
+{
+    paging_test_reset_state();
+    test_stubs_reset();
+
+    /* hal_write_cr3() preconditions and CR0/CR4 preservation */
+    g_test_cr0 = CR0_PG | CR0_WP;
+    g_test_cr4 = 0x1234U;
+    g_test_cr3 = 0x00192000U;
+    g_test_irqs_enabled = false;
+    EXPECT_PANIC(hal_write_cr3(0U));
+    EXPECT_PANIC(hal_write_cr3(0x00192004U));
+    g_test_irqs_enabled = true;
+    EXPECT_PANIC(hal_write_cr3(0x00193000U));
+    g_test_irqs_enabled = false;
+    assert(hal_read_cr3() == 0x00192000U);
+
+    hal_write_cr3(0x00193000U);
+    assert(hal_read_cr3() == 0x00193000U);
+    assert(hal_read_cr0() == (CR0_PG | CR0_WP));
+    assert(hal_read_cr4() == 0x1234U);
+
+    /* paging_default_ops() rejects NULL and inactive paging */
+    struct paging_ops ops;
+    memset(&ops, 0xA5, sizeof(ops));
+    assert(paging_default_ops(NULL) == -EINVAL);
+    assert(paging_default_ops(&ops) == -EPERM);
+    assert((ops.alloc_frame == NULL) && (ops.free_frame == NULL) &&
+           (ops.phys_to_ptr == NULL) && (ops.ctx == NULL));
+
+    /* Activate paging and verify paging_default_ops() callbacks */
+    paging_test_reset_state();
+    init_standard_pmm(0x001916C8U);
+    const struct paging_kernel_layout layout = make_test_layout(0x001916C8U);
+    paging_activate(0x00192000U, &layout);
+
+    assert(paging_default_ops(&ops) == 0);
+    assert((ops.alloc_frame != NULL) && (ops.free_frame != NULL) &&
+           (ops.phys_to_ptr != NULL) && (ops.ctx == NULL));
+
+    paddr_t pa = 0U;
+    assert(ops.alloc_frame(ops.ctx, FRAME_ROLE_USER_DATA, 1U, &pa) == 0);
+    assert(pmm_frame_has_role(pa, FRAME_ROLE_USER_DATA, 1U));
+    assert(ops.phys_to_ptr(ops.ctx, 0U) == NULL);
+    assert(ops.phys_to_ptr(ops.ctx, pa + 4U) == NULL);
+    assert(ops.phys_to_ptr(ops.ctx, PAGING_VGA_PHYS_START) == NULL);
+    assert(ops.phys_to_ptr(ops.ctx, paging_direct_map_limit()) == NULL);
+    assert(ops.free_frame(ops.ctx, pa, FRAME_ROLE_USER_DATA, 1U) == 0);
+
+    paging_test_reset_state();
+    assert(ops.phys_to_ptr(ops.ctx, pa) == NULL);
+}
+
 int main(void)
 {
     test_constants_alignment_and_helpers();
@@ -1265,6 +1319,7 @@ int main(void)
     test_m31_destroy_rejects_excess_direct_pdes();
     test_m31_direct_map_rollback_all_points();
     test_m31_phys_to_virt_guards();
+    test_m33_p1_hal_cr3_and_default_ops();
 
     printf("test_paging: ALL PASS\n");
     return 0;

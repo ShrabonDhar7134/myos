@@ -25,6 +25,12 @@ void hal_disable_fpu_simd(uint32_t *saved_cr0_out, uint32_t *saved_cr4_out);
 void hal_restore_fpu_simd(uint32_t saved_cr0, uint32_t saved_cr4);
 uint32_t hal_read_cr0(void);
 uint32_t hal_read_cr3(void);
+/*
+ * Load CR3 with a 4 KiB-aligned, non-zero physical page-directory address.
+ * Preconditions: EFLAGS.IF == 0; if paging is already enabled (CR0.PG == 1),
+ * the target page directory must map the active kernel execution context.
+ */
+void hal_write_cr3(uint32_t pd_phys);
 uint32_t hal_read_cr4(void);
 bool hal_irqs_enabled(void);
 void hal_invlpg(uint32_t va);

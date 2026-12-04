@@ -5,6 +5,8 @@
  */
 
 #include "arch/hal.h"
+#include "mm.h"
+#include "panic.h"
 #include "serial.h"
 #include "vga.h"
 #include <stdbool.h>
@@ -120,6 +122,23 @@ uint32_t hal_read_cr3(void)
     uint32_t cr3 = 0U;
     __asm__ volatile("movl %%cr3, %0" : "=r"(cr3));
     return cr3;
+}
+
+void hal_write_cr3(uint32_t pd_phys)
+{
+    /*
+     * Intel 64 and IA-32 SDM Vol. 3A, Section 2.5 & Section 4.10.4.1:
+     * Loading CR3 sets the page-directory base and invalidates non-global
+     * TLB entries. Requires IF=0 and a 4 KiB-aligned, non-zero physical PD.
+     */
+    if ((pd_phys == 0U) || ((pd_phys & PAGE_OFFSET_MASK) != 0U)) {
+        PANIC("hal_write_cr3: invalid page directory 0x%08x",
+              (unsigned int)pd_phys);
+    }
+    if (hal_irqs_enabled()) {
+        PANIC("hal_write_cr3: called with interrupts enabled");
+    }
+    __asm__ volatile("movl %0, %%cr3" : : "r"(pd_phys) : "memory");
 }
 
 uint32_t hal_read_cr4(void)

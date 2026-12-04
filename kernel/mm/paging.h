@@ -164,6 +164,14 @@ paddr_t paging_direct_map_limit(void);
 uint32_t paging_direct_map_pt_count(void);
 void *paging_phys_to_virt(paddr_t pa);
 
+/*
+ * Populate `ops_out` with production PMM frame alloc/free callbacks and
+ * direct-map physical-to-virtual translation via paging_phys_to_virt().
+ * Returns 0 on success, -EINVAL if ops_out is NULL, or -EPERM if paging is
+ * not active.
+ */
+int paging_default_ops(struct paging_ops *ops_out);
+
 #ifdef TEST_BUILD
 #define PAGING_TEST_USER_FAULT_OFFSET 0x00090000U
 

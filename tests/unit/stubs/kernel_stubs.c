@@ -185,6 +185,18 @@ uint32_t hal_read_cr3(void)
     return g_test_cr3;
 }
 
+void hal_write_cr3(uint32_t pd_phys)
+{
+    if ((pd_phys == 0U) || !paddr_is_aligned(pd_phys)) {
+        PANIC("hal_write_cr3: invalid page directory 0x%08x",
+              (unsigned int)pd_phys);
+    }
+    if (g_test_irqs_enabled) {
+        PANIC("hal_write_cr3: called with interrupts enabled");
+    }
+    g_test_cr3 = pd_phys;
+}
+
 uint32_t hal_read_cr4(void)
 {
     return g_test_cr4;

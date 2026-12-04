@@ -621,6 +621,24 @@ static void *paging_selfmap_phys_to_ptr(void *ctx, paddr_t pa)
     return paging_phys_to_virt(pa);
 }
 
+int paging_default_ops(struct paging_ops *ops_out)
+{
+    if (ops_out == NULL) {
+        return -EINVAL;
+    }
+    *ops_out = (struct paging_ops){0};
+
+    if (!s_paging_active || (s_kernel_pd_pa == 0U) || !paging_is_enabled()) {
+        return -EPERM;
+    }
+
+    ops_out->alloc_frame = paging_kernel_alloc_frame;
+    ops_out->free_frame  = paging_kernel_free_frame;
+    ops_out->phys_to_ptr = paging_selfmap_phys_to_ptr;
+    ops_out->ctx         = NULL;
+    return 0;
+}
+
 int paging_build_kernel_pd_default(const struct paging_kernel_layout *layout,
                                    paddr_t *pd_pa_out)
 {
