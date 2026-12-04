@@ -424,6 +424,35 @@ static void test_destroy_guards_and_invariant_tampering(void)
     assert(sim.free_calls == frees_before);
     pmm_test_corrupt_frame(as.user_pt_pa, false, true, orig_meta);
 
+    /* Corrupted descriptor fields (user_base, user_size, mapped_pages) fail with -EINVAL */
+    const pde_t saved_pde1 = upd->entries[ASPACE_USER_PD_INDEX];
+    const pte_t saved_pte1 = upt->entries[1];
+    const paddr_t data1_pa = pte_frame_addr(saved_pte1);
+
+    as.user_base = ASPACE_USER_BASE + PAGE_SIZE;
+    assert(aspace_destroy(&as, kpd_pa, &ops) == -EINVAL);
+    assert((sim.free_calls == frees_before) && (as.user_base == (ASPACE_USER_BASE + PAGE_SIZE)));
+    assert(as.valid && (aspace_test_live_slot_mask() == (1U << 4U)));
+    assert((upd->entries[ASPACE_USER_PD_INDEX] == saved_pde1) && (upt->entries[1] == saved_pte1));
+    assert(pmm_frame_is_user_mapped(data1_pa, 4U));
+    as.user_base = ASPACE_USER_BASE;
+
+    as.user_size = ASPACE_USER_SIZE - PAGE_SIZE;
+    assert(aspace_destroy(&as, kpd_pa, &ops) == -EINVAL);
+    assert((sim.free_calls == frees_before) && (as.user_size == (ASPACE_USER_SIZE - PAGE_SIZE)));
+    assert(as.valid && (aspace_test_live_slot_mask() == (1U << 4U)));
+    assert((upd->entries[ASPACE_USER_PD_INDEX] == saved_pde1) && (upt->entries[1] == saved_pte1));
+    assert(pmm_frame_is_user_mapped(data1_pa, 4U));
+    as.user_size = ASPACE_USER_SIZE;
+
+    as.mapped_pages = ASPACE_USER_PT_PAGES - 1U;
+    assert(aspace_destroy(&as, kpd_pa, &ops) == -EINVAL);
+    assert((sim.free_calls == frees_before) && (as.mapped_pages == (ASPACE_USER_PT_PAGES - 1U)));
+    assert(as.valid && (aspace_test_live_slot_mask() == (1U << 4U)));
+    assert((upd->entries[ASPACE_USER_PD_INDEX] == saved_pde1) && (upt->entries[1] == saved_pte1));
+    assert(pmm_frame_is_user_mapped(data1_pa, 4U));
+    as.mapped_pages = ASPACE_USER_PT_PAGES;
+
     assert(aspace_destroy(&as, kpd_pa, &ops) == 0);
     pmm_check_invariants();
     sim_mem_destroy(&sim);

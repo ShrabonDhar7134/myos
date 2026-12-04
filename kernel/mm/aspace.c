@@ -455,7 +455,9 @@ int aspace_destroy(struct proc_aspace *as,
     }
     if (!as->valid || !aspace_slot_valid(as->owner_slot) ||
         (as->pd_pa == 0U) || !paddr_is_aligned(as->pd_pa) ||
-        (as->user_pt_pa == 0U) || !paddr_is_aligned(as->user_pt_pa)) {
+        (as->user_pt_pa == 0U) || !paddr_is_aligned(as->user_pt_pa) ||
+        (as->user_base != ASPACE_USER_BASE) || (as->user_size != ASPACE_USER_SIZE) ||
+        (as->mapped_pages != ASPACE_USER_PT_PAGES)) {
         return -EINVAL;
     }
     if (as->pd_pa == kernel_pd_pa) {
