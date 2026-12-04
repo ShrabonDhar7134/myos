@@ -15,6 +15,8 @@
 #include "core/sched.h"
 #include "ksafe.h"
 #include "kstring.h"
+#include "mm/aspace.h"
+#include "mm/paging.h"
 #include "panic.h"
 #include "resource/banker.h"
 #include "uaccess.h"
@@ -167,6 +169,62 @@ struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid)
     }
 
     fabricate_user_kstack(pcb);
+    (void)proc_apply_event(pcb, PROC_EV_ADMIT);
+    hal_irq_restore(irq_flags);
+    return pcb;
+}
+
+struct pcb *proc_spawn_user_aspace(const struct user_image *img,
+                                    uint32_t ppid,
+                                    paddr_t kernel_pd_pa,
+                                    const struct paging_ops *ops)
+{
+    if (!user_image_valid(img) || (kernel_pd_pa == 0U) ||
+        !paddr_is_aligned(kernel_pd_pa) || (ops == NULL) ||
+        (ops->alloc_frame == NULL) || (ops->free_frame == NULL) ||
+        (ops->phys_to_ptr == NULL)) {
+        return NULL;
+    }
+
+    /*
+     * Uniprocessor invariant: proc_alloc() links a PROC_NEW PCB under brief
+     * IRQ protection. Neither sched_pick_next() nor zombie reaping touches
+     * PROC_NEW slots, so aspace_create(), aspace_load_image(), and kstack
+     * setup run with the caller's interrupt state restored.
+     */
+    uint32_t irq_flags = hal_irq_save();
+    const char *const proc_name = (img->name != NULL) ? img->name : "user";
+    struct pcb *const pcb = proc_alloc(proc_name, ppid);
+    hal_irq_restore(irq_flags);
+    if (pcb == NULL) {
+        return NULL;
+    }
+
+    if (aspace_create(&pcb->aspace, (uint8_t)pcb->slot, kernel_pd_pa, ops) != 0) {
+        irq_flags = hal_irq_save();
+        proc_free(pcb);
+        hal_irq_restore(irq_flags);
+        return NULL;
+    }
+
+    if (aspace_load_image(&pcb->aspace, img, ops) != 0) {
+        /*
+         * Destroy the address space using the caller's exact `ops` and
+         * `kernel_pd_pa` before proc_free(), because proc_free() uses
+         * paging_default_ops() whenever `pcb->aspace.valid` is still true.
+         */
+        if (aspace_destroy(&pcb->aspace, kernel_pd_pa, ops) != 0) {
+            PANIC("proc_spawn_user_aspace: aspace_destroy rollback failed (pid=%u)",
+                  (unsigned int)pcb->pid);
+        }
+        irq_flags = hal_irq_save();
+        proc_free(pcb);
+        hal_irq_restore(irq_flags);
+        return NULL;
+    }
+
+    fabricate_user_kstack(pcb);
+    irq_flags = hal_irq_save();
     (void)proc_apply_event(pcb, PROC_EV_ADMIT);
     hal_irq_restore(irq_flags);
     return pcb;

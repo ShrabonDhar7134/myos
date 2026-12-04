@@ -324,6 +324,19 @@ static void reap_kernel_zombies(void)
 
 static void proc_activate(struct pcb *p)
 {
+    /*
+     * Pre-P4 fail-closed boundary: until the scheduler switches CR3 on context
+     * switch, refuse to load a private-aspace GDT base or enter Ring 3 unless
+     * that process's private page directory is already active in CR3.
+     */
+    if (p->aspace.valid) {
+        const uint32_t active_cr3 = hal_read_cr3();
+        if ((p->aspace.pd_pa == 0U) || (active_cr3 != p->aspace.pd_pa)) {
+            PANIC("proc_activate: private aspace CR3 mismatch (pid=%u pd=0x%08x cr3=0x%08x)",
+                  (unsigned int)p->pid, (unsigned int)p->aspace.pd_pa,
+                  (unsigned int)active_cr3);
+        }
+    }
     /* Centralize per-dispatch quantum & pending-resched reset on every switch in. */
     p->time_slice = SCHED_QUANTUM_TICKS;
     s_need_resched = false;

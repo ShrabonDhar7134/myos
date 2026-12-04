@@ -1264,9 +1264,9 @@ $(UNIT_BUILD)/test_paging: $(UNIT_DIR)/test_paging.c $(KERNEL_DIR)/mm/paging.c $
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PAGING_LINKED -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
 
-$(UNIT_BUILD)/test_aspace: $(UNIT_DIR)/test_aspace.c $(KERNEL_DIR)/mm/aspace.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+$(UNIT_BUILD)/test_aspace: $(UNIT_DIR)/test_aspace.c $(KERNEL_DIR)/mm/aspace.c $(KERNEL_DIR)/core/pcb.c $(KERNEL_DIR)/core/user.c $(KERNEL_DIR)/syscall/uaccess.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
-	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PAGING_LINKED -DTEST_ASPACE_LINKED -Itests/unit $^ -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_PAGING_LINKED -DTEST_ASPACE_LINKED -DTEST_FORK_LINKED -Itests/unit $^ -o $@
 
 .PHONY: unit
 unit: $(UNIT_BINS)

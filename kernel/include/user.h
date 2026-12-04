@@ -11,6 +11,7 @@
 
 #include "arch/x86/trapframe.h"
 #include "core/pcb.h"
+#include "mm.h"
 #include "uaccess.h"
 #include <myos/usermode.h>
 #include <stdbool.h>
@@ -30,7 +31,13 @@ const struct user_image *user_image_find(const char *name);
 
 int32_t proc_load_user_image(struct pcb *pcb, const struct user_image *img,
                              void *dst_mem, size_t dst_bytes);
+struct paging_ops;
+
 struct pcb *proc_spawn_user(const struct user_image *img, uint32_t ppid);
+struct pcb *proc_spawn_user_aspace(const struct user_image *img,
+                                    uint32_t ppid,
+                                    paddr_t kernel_pd_pa,
+                                    const struct paging_ops *ops);
 int32_t proc_fork_impl(const struct trapframe *parent_tf,
                        void *dst_mem, const void *src_mem, size_t mem_bytes,
                        struct pcb **child_out);

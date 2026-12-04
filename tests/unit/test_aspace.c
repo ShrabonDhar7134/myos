@@ -22,6 +22,8 @@
 #include <string.h>
 
 #include "arch/hal.h"
+#include "arch/x86/swtch.h"
+#include "arch/x86/trapframe.h"
 #include "core/pcb.h"
 #include "mm.h"
 #include "mm/aspace.h"
@@ -29,6 +31,21 @@
 #include "mm/pmm.h"
 #include "stubs/kernel_stubs.h"
 #include "user.h"
+
+void proc_first_entry(void)
+{
+}
+
+void sched_run(void)
+{
+}
+
+bool sched_take_exit_status(uint32_t pid, int *status_out)
+{
+    (void)pid;
+    (void)status_out;
+    return false;
+}
 
 #define SIM_CAP_FRAMES 4096U
 
@@ -640,6 +657,305 @@ static void test_m33_p2_pcb_free_lifecycle(void)
     sim_mem_destroy(&sim);
 }
 
+static void test_m33_p31_spawn_and_image_loading(void)
+{
+    struct sim_mem sim;
+    struct paging_ops ops;
+    paddr_t kpd_pa = 0U;
+    setup_kernel_pd(&sim, &ops, &kpd_pa);
+    proc_init();
+
+    uint8_t img_buf[PAGE_SIZE + 256U];
+    for (size_t i = 0U; i < sizeof(img_buf); i++) {
+        img_buf[i] = (uint8_t)((i * 29U) ^ 0x5AU);
+    }
+    const struct user_image img = {
+        .data = img_buf,
+        .size = sizeof(img_buf),
+        .entry_offset = 0x34U,
+        .name = "p31_app"
+    };
+
+    /* Invalid arguments rejected cleanly without PCB or frame leaks */
+    const uint32_t frames_base = sim_active_count(&sim);
+    assert(proc_spawn_user_aspace(NULL, 0U, kpd_pa, &ops) == NULL);
+    assert(proc_spawn_user_aspace(&img, 0U, 0U, &ops) == NULL);
+    assert(proc_spawn_user_aspace(&img, 0U, kpd_pa + 4U, &ops) == NULL);
+    assert(proc_spawn_user_aspace(&img, 0U, kpd_pa, NULL) == NULL);
+    struct paging_ops bad_ops = ops;
+    bad_ops.phys_to_ptr = NULL;
+    assert(proc_spawn_user_aspace(&img, 0U, kpd_pa, &bad_ops) == NULL);
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* Successful spawn: PCB, private aspace, image bytes, zeroed tail, trapframe, admission */
+    struct pcb *const p1 = proc_spawn_user_aspace(&img, 0U, kpd_pa, &ops);
+    assert(p1 != NULL);
+    const uint32_t slot1 = p1->slot;
+    assert((p1->state == (uint32_t)PROC_READY) && p1->aspace.valid);
+    assert(p1->aspace.owner_slot == (uint8_t)slot1);
+    assert(p1->aspace.entry_offset == (USER_CODE_OFFSET + 0x34U));
+    assert(p1->aspace.initial_user_esp == USER_STACK_TOP);
+    assert(proc_user_base(p1) == ASPACE_USER_BASE);
+    assert(aspace_test_live_slot_mask() == (1U << slot1));
+    assert(aspace_verify_invariants(&p1->aspace, kpd_pa, &ops) == 0);
+
+    const struct trapframe *const tf1 =
+        (const struct trapframe *)(p1->kstack_top - sizeof(struct trapframe));
+    assert((tf1->eip == (USER_CODE_OFFSET + 0x34U)) && (tf1->useresp == USER_STACK_TOP));
+    assert((tf1->cs == USER_CS) && (tf1->ss == USER_DS) && (tf1->eflags == USER_INITIAL_EFLAGS));
+    assert((p1->ctx != NULL) && (p1->ctx->eip == (uint32_t)(uintptr_t)proc_first_entry));
+
+    const struct page_table *const pt1 =
+        (const struct page_table *)ops.phys_to_ptr(ops.ctx, p1->aspace.user_pt_pa);
+    assert((pt1 != NULL) && (pt1->entries[0] == 0U));
+    const uint8_t *const page0 = (const uint8_t *)ops.phys_to_ptr(ops.ctx, pte_frame_addr(pt1->entries[1]));
+    const uint8_t *const page1 = (const uint8_t *)ops.phys_to_ptr(ops.ctx, pte_frame_addr(pt1->entries[2]));
+    const uint8_t *const page_last = (const uint8_t *)ops.phys_to_ptr(ops.ctx, pte_frame_addr(pt1->entries[255]));
+    assert(memcmp(page0, img_buf, PAGE_SIZE) == 0);
+    assert(memcmp(page1, img_buf + PAGE_SIZE, 256U) == 0);
+    assert((page1[256] == 0U) && (page_last[0] == 0U));
+
+    /* aspace_create() OOM failure rolls back frames & PCB slot */
+    const uint32_t frames_after_p1 = sim_active_count(&sim);
+    sim_mem_reset_counters(&sim);
+    sim.fail_alloc_at = 5U;
+    assert(proc_spawn_user_aspace(&img, 0U, kpd_pa, &ops) == NULL);
+    assert(sim_active_count(&sim) == frames_after_p1);
+    assert(aspace_test_live_slot_mask() == (1U << slot1));
+
+    /* aspace_load_image() phys_to_ptr failure triggers full aspace_destroy + proc_free rollback */
+    sim_mem_reset_counters(&sim);
+    /* aspace_create() uses 3 + (1 + 32) + 1 + 255? Let's fail on ptr_calls > 260 inside load_image */
+    sim.fail_ptr_at = 270U;
+    assert(proc_spawn_user_aspace(&img, 0U, kpd_pa, &ops) == NULL);
+    assert(sim_active_count(&sim) == frames_after_p1);
+    assert(aspace_test_live_slot_mask() == (1U << slot1));
+    sim_mem_reset_counters(&sim);
+
+    /* Slot 2 is reusable immediately after failed spawns */
+    struct pcb *const p2 = proc_spawn_user_aspace(&img, 0U, kpd_pa, &ops);
+    assert((p2 != NULL) && (p2->slot == 2U) && p2->aspace.valid);
+
+    assert(aspace_destroy(&p2->aspace, kpd_pa, &ops) == 0);
+    (void)proc_apply_event(p2, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p2, PROC_EV_EXIT);
+    /*
+     * Intentional cleanup order: destroy custom-ops address space with the
+     * exact `ops` and `kpd_pa` that created it BEFORE proc_free(), because
+     * proc_free() uses production paging_default_ops() if aspace.valid is set.
+     */
+    proc_free(p2);
+
+    assert(aspace_destroy(&p1->aspace, kpd_pa, &ops) == 0);
+    (void)proc_apply_event(p1, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p1, PROC_EV_EXIT);
+    proc_free(p1);
+
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+    pmm_check_invariants();
+    sim_mem_destroy(&sim);
+}
+
+struct irq_obs_ctx {
+    struct paging_ops inner;
+    uint32_t alloc_irq_on;
+    uint32_t alloc_irq_off;
+    uint32_t free_irq_on;
+    uint32_t free_irq_off;
+    uint32_t ptr_irq_on;
+    uint32_t ptr_irq_off;
+};
+
+static int irq_obs_alloc(void *ctx, uint8_t role, uint8_t owner_slot, paddr_t *pa_out)
+{
+    struct irq_obs_ctx *const obs = (struct irq_obs_ctx *)ctx;
+    if (hal_irqs_enabled()) {
+        obs->alloc_irq_on++;
+    } else {
+        obs->alloc_irq_off++;
+    }
+    return obs->inner.alloc_frame(obs->inner.ctx, role, owner_slot, pa_out);
+}
+
+static int irq_obs_free(void *ctx, paddr_t pa, uint8_t expected_role, uint8_t expected_owner)
+{
+    struct irq_obs_ctx *const obs = (struct irq_obs_ctx *)ctx;
+    if (hal_irqs_enabled()) {
+        obs->free_irq_on++;
+    } else {
+        obs->free_irq_off++;
+    }
+    return obs->inner.free_frame(obs->inner.ctx, pa, expected_role, expected_owner);
+}
+
+static void *irq_obs_ptr(void *ctx, paddr_t pa)
+{
+    struct irq_obs_ctx *const obs = (struct irq_obs_ctx *)ctx;
+    if (hal_irqs_enabled()) {
+        obs->ptr_irq_on++;
+    } else {
+        obs->ptr_irq_off++;
+    }
+    return obs->inner.phys_to_ptr(obs->inner.ctx, pa);
+}
+
+static void test_m33_p31_hardening_and_irq_semantics(void)
+{
+    struct sim_mem sim;
+    struct paging_ops ops;
+    paddr_t kpd_pa = 0U;
+    setup_kernel_pd(&sim, &ops, &kpd_pa);
+    proc_init();
+    test_stubs_reset();
+
+    uint8_t img_buf[PAGE_SIZE + 64U];
+    for (size_t i = 0U; i < sizeof(img_buf); i++) {
+        img_buf[i] = (uint8_t)((i * 17U) ^ 0xA5U);
+    }
+    const struct user_image valid_img = {
+        .data = img_buf,
+        .size = sizeof(img_buf),
+        .entry_offset = 0x10U,
+        .name = "p31_hard"
+    };
+
+    const uint32_t frames_base = sim_active_count(&sim);
+
+    /* 1. Missing alloc_frame / free_frame callbacks */
+    struct paging_ops bad_ops = ops;
+    bad_ops.alloc_frame = NULL;
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &bad_ops) == NULL);
+    bad_ops = ops;
+    bad_ops.free_frame = NULL;
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &bad_ops) == NULL);
+
+    /* 2. Invalid user image fields */
+    struct user_image bad_img = valid_img;
+    bad_img.data = NULL;
+    assert(proc_spawn_user_aspace(&bad_img, 0U, kpd_pa, &ops) == NULL);
+    bad_img = valid_img;
+    bad_img.size = 0U;
+    assert(proc_spawn_user_aspace(&bad_img, 0U, kpd_pa, &ops) == NULL);
+    bad_img = valid_img;
+    bad_img.size = USER_MAX_IMAGE + 1U;
+    assert(proc_spawn_user_aspace(&bad_img, 0U, kpd_pa, &ops) == NULL);
+    bad_img = valid_img;
+    bad_img.entry_offset = (uint32_t)valid_img.size;
+    assert(proc_spawn_user_aspace(&bad_img, 0U, kpd_pa, &ops) == NULL);
+
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* 3. Nonzero parent PID & parent-child linkage */
+    struct pcb *const parent = proc_alloc("parent", 0U);
+    assert(parent != NULL);
+    struct pcb *const child = proc_spawn_user_aspace(&valid_img, parent->pid, kpd_pa, &ops);
+    assert(child != NULL);
+    assert((child->ppid == parent->pid) && (parent->first_child == (int32_t)child->slot));
+    assert((child->state == (uint32_t)PROC_READY) && child->aspace.valid);
+    assert(aspace_verify_invariants(&child->aspace, kpd_pa, &ops) == 0);
+
+    assert(aspace_destroy(&child->aspace, kpd_pa, &ops) == 0);
+    (void)proc_apply_event(child, PROC_EV_DISPATCH);
+    (void)proc_apply_event(child, PROC_EV_EXIT);
+    proc_free(child);
+    proc_free(parent);
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* 4. PCB allocation failure (exhaust all 15 user slots) */
+    struct pcb *held[MAX_PROCS];
+    memset(held, 0, sizeof(held));
+    for (uint32_t i = 1U; i < MAX_PROCS; i++) {
+        held[i] = proc_alloc("held", 0U);
+        assert(held[i] != NULL);
+    }
+    hal_irq_enable();
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &ops) == NULL);
+    assert(hal_irqs_enabled());
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* Free slot 1 and verify spawn succeeds into that slot */
+    proc_free(held[1]);
+    held[1] = proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &ops);
+    assert((held[1] != NULL) && (held[1]->slot == 1U) && held[1]->aspace.valid);
+    assert(aspace_destroy(&held[1]->aspace, kpd_pa, &ops) == 0);
+    (void)proc_apply_event(held[1], PROC_EV_DISPATCH);
+    (void)proc_apply_event(held[1], PROC_EV_EXIT);
+    proc_free(held[1]);
+    for (uint32_t i = 2U; i < MAX_PROCS; i++) {
+        proc_free(held[i]);
+    }
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* 5. IRQ state semantics: enabled caller keeps IRQs enabled during aspace_* and on return */
+    struct irq_obs_ctx obs = { .inner = ops };
+    const struct paging_ops obs_ops = {
+        .ctx = &obs,
+        .alloc_frame = irq_obs_alloc,
+        .free_frame = irq_obs_free,
+        .phys_to_ptr = irq_obs_ptr
+    };
+
+    hal_irq_enable();
+    struct pcb *const p_irq_on = proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &obs_ops);
+    assert(p_irq_on != NULL);
+    assert(hal_irqs_enabled());
+    assert((obs.alloc_irq_on > 0U) && (obs.alloc_irq_off == 0U));
+    assert((obs.ptr_irq_on > 0U) && (obs.ptr_irq_off == 0U));
+    assert(aspace_destroy(&p_irq_on->aspace, kpd_pa, &obs_ops) == 0);
+    (void)proc_apply_event(p_irq_on, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p_irq_on, PROC_EV_EXIT);
+    proc_free(p_irq_on);
+
+    /* Failure during aspace_create() with IRQs enabled restores IRQs */
+    obs = (struct irq_obs_ctx){ .inner = ops };
+    sim_mem_reset_counters(&sim);
+    sim.fail_alloc_at = 3U;
+    hal_irq_enable();
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &obs_ops) == NULL);
+    assert(hal_irqs_enabled());
+    assert((obs.alloc_irq_on > 0U) && (obs.alloc_irq_off == 0U));
+    assert(obs.free_irq_off == 0U);
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* Failure during aspace_load_image() with IRQs enabled restores IRQs and rolls back */
+    obs = (struct irq_obs_ctx){ .inner = ops };
+    sim_mem_reset_counters(&sim);
+    sim.fail_ptr_at = 270U;
+    hal_irq_enable();
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &obs_ops) == NULL);
+    assert(hal_irqs_enabled());
+    assert((obs.alloc_irq_on > 0U) && (obs.alloc_irq_off == 0U));
+    assert((obs.ptr_irq_on > 0U) && (obs.ptr_irq_off == 0U));
+    assert((obs.free_irq_on > 0U) && (obs.free_irq_off == 0U));
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    /* Nested IRQ-disabled caller keeps IRQs disabled throughout and on return */
+    obs = (struct irq_obs_ctx){ .inner = ops };
+    sim_mem_reset_counters(&sim);
+    hal_irq_disable();
+    struct pcb *const p_irq_off = proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &obs_ops);
+    assert(p_irq_off != NULL);
+    assert(!hal_irqs_enabled());
+    assert((obs.alloc_irq_off > 0U) && (obs.alloc_irq_on == 0U));
+    assert((obs.ptr_irq_off > 0U) && (obs.ptr_irq_on == 0U));
+    assert(aspace_destroy(&p_irq_off->aspace, kpd_pa, &obs_ops) == 0);
+    (void)proc_apply_event(p_irq_off, PROC_EV_DISPATCH);
+    (void)proc_apply_event(p_irq_off, PROC_EV_EXIT);
+    proc_free(p_irq_off);
+
+    sim_mem_reset_counters(&sim);
+    sim.fail_ptr_at = 270U;
+    hal_irq_disable();
+    assert(proc_spawn_user_aspace(&valid_img, 0U, kpd_pa, &obs_ops) == NULL);
+    assert(!hal_irqs_enabled());
+    assert((obs.free_irq_off > 0U) && (obs.free_irq_on == 0U));
+    assert((sim_active_count(&sim) == frames_base) && (aspace_test_live_slot_mask() == 0U));
+
+    test_stubs_reset();
+    pmm_check_invariants();
+    sim_mem_destroy(&sim);
+}
+
 int main(void)
 {
     test_create_layout_and_destroy();
@@ -650,6 +966,8 @@ int main(void)
     test_transactional_image_load();
     test_max_15_slots_capacity();
     test_m33_p2_pcb_free_lifecycle();
+    test_m33_p31_spawn_and_image_loading();
+    test_m33_p31_hardening_and_irq_semantics();
 
     printf("test_aspace: ALL PASS\n");
     return 0;

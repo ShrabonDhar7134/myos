@@ -137,22 +137,28 @@ void hal_serial_putc(char c)
     (void)c;
 }
 
+#define TEST_EFLAGS_IF (1U << 9)
+
 uint32_t hal_irq_save(void)
 {
-    return 0U;
+    const uint32_t flags = g_test_irqs_enabled ? TEST_EFLAGS_IF : 0U;
+    g_test_irqs_enabled = false;
+    return flags;
 }
 
 void hal_irq_restore(uint32_t flags)
 {
-    (void)flags;
+    g_test_irqs_enabled = ((flags & TEST_EFLAGS_IF) != 0U);
 }
 
 void hal_irq_enable(void)
 {
+    g_test_irqs_enabled = true;
 }
 
 void hal_irq_disable(void)
 {
+    g_test_irqs_enabled = false;
 }
 
 void hal_wait_for_interrupt(void)
@@ -230,6 +236,28 @@ int paging_default_ops(struct paging_ops *ops_out)
 #endif
 
 #ifndef TEST_ASPACE_LINKED
+int aspace_create(struct proc_aspace *as,
+                  uint8_t owner_slot,
+                  paddr_t kernel_pd_pa,
+                  const struct paging_ops *ops)
+{
+    (void)as;
+    (void)owner_slot;
+    (void)kernel_pd_pa;
+    (void)ops;
+    return -EPERM;
+}
+
+int aspace_load_image(struct proc_aspace *as,
+                      const struct user_image *img,
+                      const struct paging_ops *ops)
+{
+    (void)as;
+    (void)img;
+    (void)ops;
+    return -EPERM;
+}
+
 int aspace_destroy(struct proc_aspace *as,
                    paddr_t kernel_pd_pa,
                    const struct paging_ops *ops)
