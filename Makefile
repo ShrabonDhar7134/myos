@@ -698,6 +698,7 @@ KERNEL_C_SRCS   := $(KERNEL_DIR)/core/main.c \
                    $(KERNEL_DIR)/ipc/ipc.c \
                    $(KERNEL_DIR)/mm/pmm.c \
                    $(KERNEL_DIR)/mm/paging.c \
+                   $(KERNEL_DIR)/mm/aspace.c \
                    $(KERNEL_DIR)/resource/banker.c \
                    $(KERNEL_DIR)/sync/sync.c \
                    $(KERNEL_DIR)/arch/x86/hal.c \
@@ -1164,7 +1165,7 @@ UNIT_BINS   := $(UNIT_BUILD)/test_printf $(UNIT_BUILD)/test_string $(UNIT_BUILD)
                $(UNIT_BUILD)/test_exec $(UNIT_BUILD)/test_wait \
                $(UNIT_BUILD)/test_preempt $(UNIT_BUILD)/test_ipc \
                $(UNIT_BUILD)/test_sync $(UNIT_BUILD)/test_banker \
-               $(UNIT_BUILD)/test_pmm $(UNIT_BUILD)/test_paging
+               $(UNIT_BUILD)/test_pmm $(UNIT_BUILD)/test_paging $(UNIT_BUILD)/test_aspace
 
 $(UNIT_BUILD)/test_printf: $(UNIT_DIR)/test_printf.c $(KERNEL_DIR)/lib/printf.c $(KERNEL_DIR)/lib/string.c | $(BUILD_DIR)
 	@mkdir -p $(UNIT_BUILD)
@@ -1262,6 +1263,10 @@ $(UNIT_BUILD)/test_paging: $(UNIT_DIR)/test_paging.c $(KERNEL_DIR)/mm/paging.c $
 	@mkdir -p $(UNIT_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
 
+$(UNIT_BUILD)/test_aspace: $(UNIT_DIR)/test_aspace.c $(KERNEL_DIR)/mm/aspace.c $(KERNEL_DIR)/mm/paging.c $(KERNEL_DIR)/mm/pmm.c $(KERNEL_DIR)/lib/string.c $(UNIT_DIR)/stubs/kernel_stubs.c | $(BUILD_DIR)
+	@mkdir -p $(UNIT_BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DTEST_BUILD -DTEST_SCHED_LINKED -Itests/unit $^ -o $@
+
 .PHONY: unit
 unit: $(UNIT_BINS)
 	@echo "=== Running host unit tests (ASan + UBSan) ==="
@@ -1289,6 +1294,7 @@ unit: $(UNIT_BINS)
 	@$(UNIT_BUILD)/test_banker
 	@$(UNIT_BUILD)/test_pmm
 	@$(UNIT_BUILD)/test_paging
+	@$(UNIT_BUILD)/test_aspace
 
 # ============================================================
 # Test targets
